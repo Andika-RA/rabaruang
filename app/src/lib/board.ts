@@ -1,5 +1,5 @@
 // A board is what the phone reads from a photo. Coordinates are 0-1000 of the image.
-// Ported from the web prototype (rabaruang/board.js) so both read the same shape.
+// Ported from the web prototype (legacy/web-prototype/board.js) so both read the same shape.
 
 export type Point = { x: number; y: number };
 

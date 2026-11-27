@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0}
+  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;font-family:var(--font-sans)}
+  .opt{display:flex;flex-direction:column;gap:8px}
+  .stage{background:#0F172A;border-radius:14px;height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+  .big{transform:scale(1.6)}
+  .cap{font-size:12px;line-height:1.45;color:var(--muted-foreground)}
+  .cap b{display:block;font-size:13px;color:var(--foreground);margin-bottom:2px}
+  .pick{display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border-radius:99px;background:var(--accent);color:var(--accent-foreground);margin-left:4px;vertical-align:1px}
+
+  .chip{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px 0 9px;border-radius:99px;font-family:"Plus Jakarta Sans",sans-serif;font-size:13px;font-weight:500;letter-spacing:-.005em;white-space:nowrap}
+
+  /* A: brand point — the logo's dot, breathing */
+  .a{background:linear-gradient(180deg,rgba(20,184,166,.18),rgba(20,184,166,.08));color:#CCFBF1;
+     box-shadow:inset 0 0 0 1px rgba(45,212,191,.22),inset 0 1px 0 rgba(255,255,255,.06)}
+  .pt{position:relative;width:10px;height:10px;flex:none}
+  .pt i{position:absolute;inset:0;border-radius:50%;background:#14B8A6;box-shadow:0 0 0 1.5px #F0FDFA}
+  .pt::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1.5px solid #2DD4BF;animation:ping 2s cubic-bezier(.2,.6,.3,1) infinite}
+  @keyframes ping{0%{transform:scale(1);opacity:.7}80%,100%{transform:scale(2.6);opacity:0}}
+
+  /* B: quiet — neutral chip, teal lives only in the dot */
+  .b{background:rgba(255,255,255,.05);color:#E2E8F0;box-shadow:inset 0 0 0 1px rgba(255,255,255,.09),inset 0 1px 0 rgba(255,255,255,.04)}
+  .b .pt i{box-shadow:0 0 0 1.5px #0F172A,0 0 8px 1px rgba(20,184,166,.7)}
+  .b .pt::after{border-color:#14B8A6}
+
+  /* C: radar — icon says "watching" */
+  .c{background:rgba(20,184,166,.12);color:#99F6E4}
+  .c svg{width:16px;height:16px;flex:none}
+  .c .w1{animation:fade 2s ease-in-out infinite}
+  .c .w2{animation:fade 2s ease-in-out .3s infinite}
+  @keyframes fade{0%,100%{opacity:.25}40%{opacity:1}}
+
+  @media (prefers-reduced-motion:reduce){.pt::after,.c .w1,.c .w2{animation:none}.pt::after{opacity:0}}
+
+  .bar{display:flex;align-items:center;gap:8px;width:100%;padding:0 12px}
+  .bk{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+  .tt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:"Plus Jakarta Sans",sans-serif;color:#F8FAFC;font-weight:700;font-size:14px;letter-spacing:-.02em}
+  .tt span{display:block;font-size:10px;font-weight:500;color:#94A3B8;letter-spacing:0}
+  .bar .chip{transform:scale(.86);transform-origin:right center}
+</style></head><body>
+<div class="grid">
+  <div class="opt">
+    <div class="stage">
+      <span class="chip a big"><span class="pt"><i></i></span>Dipantau</span>
+      <div class="bar"><div class="bk"></div><div class="tt">Grafik<span>3 titik</span></div><span class="chip a"><span class="pt"><i></i></span>Dipantau</span></div>
+    </div>
+    <div class="cap"><b>A · Titik logo<span class="pick">saran</span></b>Titiknya memakai cincin putih, sama seperti titik di logo, dengan denyut halus setiap 2 detik. Latarnya gradasi tipis dengan tepi teal hairline. Teks memakai teal sangat terang, jadi lebih mudah dibaca.</div>
+  </div>
+  <div class="opt">
+    <div class="stage">
+      <span class="chip b big"><span class="pt"><i></i></span>Dipantau</span>
+      <div class="bar"><div class="bk"></div><div class="tt">Grafik<span>3 titik</span></div><span class="chip b"><span class="pt"><i></i></span>Dipantau</span></div>
+    </div>
+    <div class="cap"><b>B · Tenang (gaya Linear)</b>Chip netral, dan teal hanya muncul di titik yang menyala. Paling kalem dan paling "premium", tetapi status kurang menonjol saat dilirik.</div>
+  </div>
+  <div class="opt">
+    <div class="stage">
+      <span class="chip c big"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="10" r="1.8" fill="#14B8A6" stroke="none"/><path class="w1" d="M5.2 7.6a4 4 0 0 1 5.6 0"/><path class="w2" d="M3 5.3a7.1 7.1 0 0 1 10 0"/></svg>Dipantau</span>
+      <div class="bar"><div class="bk"></div><div class="tt">Grafik<span>3 titik</span></div><span class="chip c"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="10" r="1.8" fill="#14B8A6" stroke="none"/><path class="w1" d="M5.2 7.6a4 4 0 0 1 5.6 0"/><path class="w2" d="M3 5.3a7.1 7.1 0 0 1 10 0"/></svg>Dipantau</span></div>
+    </div>
+    <div class="cap"><b>C · Radar</b>Ikon sinyal yang menyala bergantian, dengan arti "sedang mengawasi". Paling jelas maknanya, tetapi menambah satu bentuk baru di luar bahasa titik teal.</div>
+  </div>
+</div>
+</body></html>

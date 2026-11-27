@@ -1,6 +1,6 @@
 # RabaRuang app prototype
 
-A throwaway Android prototype that tests `docs/technical-plan.md`: can a phone read a new board photo and make Indonesian captions **with no internet and no cloud AI**?
+A throwaway Android prototype that tests [docs/technical-plan.md](../docs/technical-plan.md): can a phone read a new board photo and make Indonesian captions **with no internet and no cloud AI**?
 
 | Part | How | AI? |
 |---|---|---|

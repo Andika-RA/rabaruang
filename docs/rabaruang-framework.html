@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RabaRuang framework</title>
+<style>
+  :root {
+    --ink: #14213d; --muted: #4a5568; --line: #cbd5e1; --page: #ffffff;
+    --raba: #1d4ed8; --raba-bg: #eff4ff; --sorot: #b45309; --sorot-bg: #fff7ed;
+    --core: #0f766e; --core-bg: #f0fdfa; --in-bg: #f8fafc;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1600px; height: 1000px; background: var(--page); color: var(--ink);
+    font-family: "Inter", "Helvetica Neue", Arial, sans-serif; padding: 44px 52px; }
+  h1 { font-size: 40px; letter-spacing: -0.5px; }
+  .sub { font-size: 21px; color: var(--muted); margin-top: 6px; }
+  .grid { display: grid; grid-template-columns: 300px 46px 1fr 46px 380px; margin-top: 30px; height: 700px; }
+  .col-title { font-size: 15px; font-weight: 800; letter-spacing: 1.6px; color: var(--muted); text-transform: uppercase; margin-bottom: 12px; }
+  .stack { display: flex; flex-direction: column; gap: 16px; height: calc(100% - 30px); }
+  .card { border: 2px solid var(--line); border-radius: 14px; padding: 18px 20px; background: var(--in-bg); }
+  .card h3 { font-size: 22px; margin-bottom: 6px; }
+  .card p, .card li { font-size: 17px; line-height: 1.4; color: var(--muted); }
+  .card ul { padding-left: 20px; margin-top: 4px; }
+  .grow { flex: 1; }
+  .arrow { display: flex; align-items: center; justify-content: center; }
+  .arrow svg { width: 40px; height: 40px; }
+  .core { border: 2.5px dashed var(--core); border-radius: 18px; background: var(--core-bg); padding: 18px; display: flex; flex-direction: column; gap: 14px; height: calc(100% - 30px); }
+  .core .badge { align-self: flex-start; background: var(--core); color: #fff; font-weight: 700; font-size: 16px; border-radius: 999px; padding: 5px 14px; }
+  .core .card { background: #fff; border-color: #99d5cc; }
+  .row { display: flex; gap: 14px; }
+  .row > .card { flex: 1; }
+  .step { display: inline-block; min-width: 26px; height: 26px; border-radius: 50%; background: var(--core); color: #fff; font-size: 15px; font-weight: 700; text-align: center; line-height: 26px; margin-right: 8px; vertical-align: 2px; }
+  .model { border-color: var(--core) !important; text-align: center; }
+  .model h3 { color: var(--core); }
+  .raba { border-color: var(--raba); background: var(--raba-bg); }
+  .raba h3 { color: var(--raba); }
+  .sorot { border-color: var(--sorot); background: var(--sorot-bg); }
+  .sorot h3 { color: var(--sorot); }
+  .who { font-size: 16px; font-weight: 700; color: var(--ink); margin-bottom: 6px; }
+  .foot { margin-top: 22px; display: flex; gap: 14px; white-space: nowrap; }
+  .chip { border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 14px; font-size: 16px; color: var(--muted); }
+  .chip b { color: var(--ink); }
+</style>
+</head>
+<body>
+  <h1>RabaRuang — Solution Framework</h1>
+  <div class="sub">One personal Android phone turns a lecturer's board into something blind students can explore by touch and Deaf students can follow with captions. Works offline after setup; no cloud AI.</div>
+
+  <div class="grid">
+    <!-- INPUT -->
+    <div>
+      <div class="col-title">1 · Capture</div>
+      <div class="stack">
+        <div class="card grow">
+          <h3>Phone camera</h3>
+          <p>Aimed at a whiteboard, blackboard, book or screen. Spoken hints help a blind user aim ("hold still", "board is blurred").</p>
+        </div>
+        <div class="card grow">
+          <h3>Microphone</h3>
+          <p>The lecturer's explanation in Indonesian.</p>
+        </div>
+        <div class="card grow">
+          <h3>Live watching</h3>
+          <p>Checks two frames a second and re-reads only when the board changes. A new board must be read twice, and never changes under the user's finger.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="arrow"><svg viewBox="0 0 40 40"><path d="M6 20h24M22 11l9 9-9 9" fill="none" stroke="#94a3b8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+
+    <!-- CORE -->
+    <div>
+      <div class="col-title">2 · Understand, on the phone</div>
+      <div class="core">
+        <span class="badge">Offline · photos deleted after reading · nothing uploaded</span>
+        <div class="row">
+          <div class="card">
+            <h3><span class="step">a</span>Find the board</h3>
+            <p>Locates the board in view and ignores the wall or desk around it; handles dark ink on white and light chalk on dark.</p>
+          </div>
+          <div class="card">
+            <h3><span class="step">b</span>Read the writing</h3>
+            <p>On-device text recognition (PP&#8209;OCRv6 via ExecuTorch) for labels, axis names and formulas.</p>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span class="step">c</span>Trace the drawing</h3>
+          <p>Plain image processing, no AI guessing of geometry: axes, curves and their direction, straight lines, and shapes named the way school maths names them (circle, triangle, parallelogram, trapezium, …).</p>
+        </div>
+        <div class="card model">
+          <h3>Board model</h3>
+          <p>Every part with its position and label, plus a short spoken summary, e.g. "Graph. Two axes, one curve, one circle."</p>
+        </div>
+        <div class="card">
+          <h3><span class="step">d</span>Follow the speech</h3>
+          <p>Android's on-device Indonesian speech recognizer gives live captions; rule-based matching links words like "titik B" to that part of the board model.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="arrow"><svg viewBox="0 0 40 40"><path d="M6 20h24M22 11l9 9-9 9" fill="none" stroke="#94a3b8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+
+    <!-- OUTPUT -->
+    <div>
+      <div class="col-title">3 · Learn, in two modes</div>
+      <div class="stack">
+        <div class="card raba grow">
+          <h3>Raba · explore by touch</h3>
+          <div class="who">For blind and low-vision students</div>
+          <ul>
+            <li>Hears a short summary of the board first</li>
+            <li>Slide a finger over the drawing: a rising and falling tone follows the curve</li>
+            <li>Labels and shapes are spoken where they are touched; vibration marks the ink</li>
+            <li>Jump part by part; works with TalkBack</li>
+            <li>Keeps the last board to study after the phone is lowered</li>
+          </ul>
+        </div>
+        <div class="card sorot grow">
+          <h3>Sorot · captions that point</h3>
+          <div class="who">For Deaf and hard-of-hearing students</div>
+          <ul>
+            <li>Live Indonesian captions of the lecturer, word for word</li>
+            <li>The part being talked about is highlighted on the board</li>
+            <li>No highlight is guessed when the reference is unclear ("this part")</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <div class="chip"><b>Built with</b> Expo · React Native · TypeScript</div>
+    <div class="chip"><b>On-device AI</b> PP&#8209;OCRv6 · Android speech recognizer</div>
+    <div class="chip"><b>Fixed rules</b> board, shapes, caption links</div>
+    <div class="chip"><b>Runs on</b> one Android phone</div>
+  </div>
+</body>
+</html>

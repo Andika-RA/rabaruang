@@ -1,29 +1,46 @@
 # RabaRuang
 
-Lets a student with a disability follow what a lecturer draws on the board, using only their own phone.
+Follow what a lecturer draws on the board, using only your own phone. Built for blind, low-vision, Deaf and hard-of-hearing university students in Indonesia.
 
-- **Raba** (blind students): photograph the board, then slide a finger across the screen. Lines play a tone whose pitch follows their height, and labels and formulas are read aloud where the finger is.
-- **Sorot** (Deaf students): the lecturer's words appear as a caption attached to the part of the board photo being discussed.
+- **Raba** (main mode, for blind and low-vision students): point the camera at the board, then slide a finger over the screen. The curve plays a tone whose pitch follows its height, the phone vibrates on lines, and labels are spoken where the finger stops. With TalkBack on, every label is still reachable.
+- **Sorot** (for Deaf and hard-of-hearing students): the lecturer's words appear as Indonesian captions, and when they name a part ("titik B"), that part is ringed on the board.
 
-## Run it
+Everything runs on the phone. After a one-time download, both modes work in airplane mode, with no cloud AI and no API key.
 
-It is a static site with no build step. Serve the folder over HTTPS or localhost, because the camera and microphone need a secure page.
+> **Status:** prototype for STACK 2026 (GDGoC ITB, Case 1: Smarter Campus and Learning). Not yet tested with blind or Deaf students. The redesign below is in progress.
+
+## How it works offline
+
+| Part | How |
+|---|---|
+| Read text on the board | PP-OCRv6 small via `react-native-executorch`, on the phone (24 MB, downloaded once) |
+| Find axes, curves and shapes | Plain image processing in TypeScript, no AI |
+| Build the board and its summary | Fixed rules |
+| Captions | Android's on-device speech recognizer, Indonesian pack |
+| Mark what the lecturer names | Word matching against labels found on the board |
+
+## Repository
+
+| Path | What |
+|---|---|
+| [`app/`](app) | The Android app (Expo, React Native). Install, build and test steps are in [app/README.md](app/README.md). |
+| [`docs/product-definition.md`](docs/product-definition.md) | What we build and the rules it must keep (Bahasa Indonesia). The source of truth. |
+| [`docs/technical-plan.md`](docs/technical-plan.md) | How the app meets the product definition. |
+| [`docs/design/`](docs/design) | The redesign: [design decisions](docs/design/redesign.md), [HTML mocks](docs/design/mock), and the [Figma file](https://www.figma.com/design/8OzhziFSb8QS3GVkzKyNOU). |
+| [`docs/research/`](docs/research) | Accessibility research behind the design, with sources. |
+| [`legacy/web-prototype/`](legacy/web-prototype) | The first web demo. It used cloud AI, so it was replaced by `app/`. |
+
+## Quick start
 
 ```bash
-python3 -m http.server 8000
-node --test
+cd app
+bun install
+bun test src
+bunx expo run:android
 ```
 
-Photos are read by Gemini, using a key each user pastes into the app. The key stays in that browser's local storage. The sample boards need no key.
-
-## Known limitations
-
-- Sample boards and the sample lecture are simulated and are labelled as samples in the app.
-- AI readings are not verified, and the app says so aloud on every real photo.
-- When the lecturer says only "ini" or "itu", the words do not say where. Sorot marks those captions as a guess.
-- Web vibration depends on the phone and is unavailable in iPhone browsers.
-- Not yet tested by blind or Deaf students.
+See [app/README.md](app/README.md) for the offline test checklist and release builds.
 
 ## AI assistance
 
-Built with Claude Code. Board reading at runtime uses Google Gemini.
+Built with Claude Code. The app itself uses no cloud AI.

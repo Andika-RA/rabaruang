@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=Atkinson+Hyperlegible+Next:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0}
+  .sec{font-family:var(--font-sans);font-size:14px;font-weight:700;color:var(--foreground);margin:4px 0 12px}
+  .sec span{font-weight:500;color:var(--muted-foreground);margin-left:6px;font-size:12px}
+  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 16px;margin-bottom:20px}
+  .cell{display:flex;flex-direction:column;gap:6px;align-items:center}
+  .note{width:100%;font-family:var(--font-sans);font-size:12px;line-height:1.4;color:var(--muted-foreground)}
+  .note b{color:var(--foreground);font-size:12.5px;display:block}
+  .frame{width:216px;height:444px;position:relative}
+
+  .phone{--bg:#0F172A;--recess:#0A1120;--surface:#162033;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.12);--t1:#F8FAFC;--t2:#CBD5E1;--t3:#94A3B8;--t4:#64748B;--fill:rgba(255,255,255,.06);
+    --axis:#94A3B8;--grid:rgba(255,255,255,.045);--curve:#3B82F6;--glow:rgba(37,99,235,.28);--lblBg:#1E293B;--lblLine:rgba(255,255,255,.14);--lbl:#F8FAFC;--pt:#F8FAFC;
+    --chipBg:linear-gradient(180deg,rgba(20,184,166,.18),rgba(20,184,166,.08));--chipText:#CCFBF1;--chipRing:rgba(45,212,191,.22);--accentText:#5EEAD4;
+    --warnText:#FCD34D;--warnBg:rgba(245,158,11,.08);--warnRing:rgba(245,158,11,.25);--dangerText:#FCA5A5;--dangerBg:rgba(239,68,68,.1);--dangerRing:rgba(239,68,68,.28);--capBg:#0A1120;--track:rgba(255,255,255,.1);
+    position:absolute;top:0;left:0;width:360px;height:740px;transform:scale(.6);transform-origin:0 0;border-radius:44px;background:var(--bg);border:8px solid #020617;overflow:hidden;
+    font-family:"Plus Jakarta Sans",system-ui,sans-serif;color:var(--t1);box-shadow:0 10px 30px rgba(2,6,23,.35)}
+  .phone.light{--bg:#F8FAFC;--recess:#FFFFFF;--surface:#FFFFFF;--line:rgba(15,23,42,.10);--line2:rgba(15,23,42,.14);--t1:#0F172A;--t2:#334155;--t3:#475569;--t4:#64748B;--fill:rgba(15,23,42,.04);
+    --axis:#475569;--grid:rgba(15,23,42,.06);--curve:#2563EB;--glow:rgba(37,99,235,.14);--lblBg:#FFFFFF;--lblLine:rgba(15,23,42,.22);--lbl:#0F172A;--pt:#0F172A;
+    --chipBg:rgba(15,118,110,.10);--chipText:#0F766E;--chipRing:rgba(15,118,110,.25);--accentText:#0F766E;--warnText:#B45309;--warnBg:rgba(245,158,11,.10);--warnRing:rgba(180,83,9,.3);
+    --dangerText:#B91C1C;--dangerBg:rgba(239,68,68,.08);--dangerRing:rgba(185,28,28,.3);--capBg:#FFFFFF;--track:rgba(15,23,42,.1);border-color:#CBD5E1}
+  .read{font-family:"Atkinson Hyperlegible Next","Atkinson Hyperlegible",system-ui,sans-serif}
+  .ic{width:22px;height:22px;flex:none}
+  .sb{height:34px;display:flex;justify-content:space-between;align-items:center;padding:0 24px;font-size:13px;font-weight:600}
+  .bar{display:flex;align-items:center;gap:12px;padding:6px 16px 12px}
+  .ttl{flex:1;min-width:0}
+  .ttl b{display:block;font-size:19px;font-weight:700;letter-spacing:-.02em}
+  .ttl span{font-size:13px;color:var(--t3);font-weight:500}
+  .ib{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;flex:none;background:var(--fill);box-shadow:inset 0 0 0 1px var(--line2);color:var(--t1)}
+  .btn{height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:16px;font-weight:600;letter-spacing:-.01em;color:var(--t1);flex:1;padding:0 16px;white-space:nowrap}
+  .btn.primary{background:#2563EB;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 0 0 1px #1D4ED8,0 4px 12px rgba(37,99,235,.25)}
+  .btn.secondary{background:var(--fill);box-shadow:inset 0 0 0 1px var(--line2)}
+  .btn.ghost{color:var(--t3)}
+  .btn.warn{background:var(--warnBg);color:var(--warnText);box-shadow:inset 0 0 0 1px var(--warnRing)}
+  .btn.danger{background:var(--dangerBg);color:var(--dangerText);box-shadow:inset 0 0 0 1px var(--dangerRing)}
+  .btn.sq{flex:none;width:52px;padding:0}
+  .chip{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px 0 9px;border-radius:99px;font-size:13px;font-weight:500;letter-spacing:-.005em;white-space:nowrap;
+    background:var(--chipBg);color:var(--chipText);box-shadow:inset 0 0 0 1px var(--chipRing),inset 0 1px 0 rgba(255,255,255,.06)}
+  .chip.amber{background:linear-gradient(180deg,rgba(245,158,11,.18),rgba(245,158,11,.08));color:#FEF3C7;box-shadow:inset 0 0 0 1px rgba(251,191,36,.25)}
+  .light .chip.amber{background:rgba(245,158,11,.12);color:#92400E;box-shadow:inset 0 0 0 1px rgba(180,83,9,.3)}
+  .chip.red{background:linear-gradient(180deg,rgba(239,68,68,.2),rgba(239,68,68,.08));color:#FEE2E2;box-shadow:inset 0 0 0 1px rgba(248,113,113,.3)}
+  .chip.neutral{background:rgba(15,23,42,.82);color:#F8FAFC;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+  .chip.off{background:var(--fill);color:var(--t2);box-shadow:inset 0 0 0 1px var(--line2)}
+  .chip svg{width:15px;height:15px;flex:none}
+  .dot{position:relative;width:10px;height:10px;border-radius:50%;background:#14B8A6;box-shadow:0 0 0 1.5px #F0FDFA;flex:none}
+  .dot::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1.5px solid #2DD4BF;animation:ping 2s cubic-bezier(.2,.6,.3,1) infinite}
+  .dot.still::after{display:none}
+  .dot.grey{background:#64748B;box-shadow:0 0 0 1.5px #CBD5E1}.dot.grey::after{display:none}
+  @keyframes ping{0%{transform:scale(1);opacity:.7}80%,100%{transform:scale(2.6);opacity:0}}
+  @media (prefers-reduced-motion:reduce){.dot::after{display:none}}
+  .canvas{margin:0 16px;height:330px;border-radius:16px;background:var(--recess);box-shadow:inset 0 0 0 1px var(--line);position:relative;overflow:hidden}
+  .card{margin:12px 16px 0;padding:14px 16px;border-radius:16px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
+  .card.warn{background:var(--warnBg);box-shadow:inset 0 0 0 1px var(--warnRing)}
+  .card.danger{background:var(--dangerBg);box-shadow:inset 0 0 0 1px var(--dangerRing)}
+  .card.teal{background:var(--chipBg);box-shadow:inset 0 0 0 1px var(--chipRing)}
+  .k{font-size:12px;color:var(--t3);font-weight:600;letter-spacing:.06em;text-transform:uppercase;display:flex;align-items:center;gap:6px}
+  .k svg{width:14px;height:14px}
+  .v{font-family:"Atkinson Hyperlegible Next",sans-serif;font-size:25px;font-weight:700;margin-top:4px;letter-spacing:-.01em}
+  .s{font-size:14px;color:var(--t2);margin-top:6px;font-weight:500;display:flex;gap:14px;align-items:center;line-height:1.45}
+  .s span{display:inline-flex;align-items:center;gap:6px}
+  .s svg{width:16px;height:16px;color:var(--t3)}
+  .ctrl{position:absolute;left:16px;right:16px;bottom:24px;display:flex;gap:10px}
+  .h1{padding:8px 20px 6px;font-size:25px;font-weight:700;letter-spacing:-.025em;line-height:1.22}
+  .lead{padding:0 20px;font-size:15px;color:var(--t3);font-weight:500;line-height:1.5}
+  .row{display:flex;align-items:center;gap:12px;padding:14px 16px;border-top:1px solid var(--line)}
+  .row:first-child{border-top:0}
+  .row b{font-size:15px;font-weight:600}
+  .row small{display:block;font-size:13px;color:var(--t3);font-weight:500;margin-top:2px}
+  .list{margin:12px 16px 0;border-radius:16px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+  .lbl{padding:18px 20px 0;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t3)}
+  .tog{width:44px;height:26px;border-radius:99px;background:#2563EB;position:relative;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}
+  .tog::after{content:"";position:absolute;right:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff}
+  .tog.offt{background:var(--track)}.tog.offt::after{right:auto;left:3px}
+  .seg{display:flex;padding:3px;border-radius:12px;background:var(--fill);box-shadow:inset 0 0 0 1px var(--line)}
+  .seg span{flex:1;height:36px;border-radius:9px;display:grid;place-items:center;font-size:14px;font-weight:600;color:var(--t3)}
+  .seg span.on{background:var(--surface);color:var(--t1);box-shadow:0 0 0 1px var(--line2),0 1px 2px rgba(0,0,0,.2)}
+  .prog{height:6px;border-radius:9px;background:var(--track);overflow:hidden}.prog i{display:block;height:100%;border-radius:9px;background:#14B8A6}
+  .cap{margin:12px 16px 0;padding:14px 18px;border-radius:16px;background:var(--capBg);box-shadow:inset 0 0 0 1px var(--line);font-family:"Atkinson Hyperlegible Next",sans-serif;font-size:24px;line-height:1.4;font-weight:500}
+  .cap .old{color:var(--t4)} .cap .int{color:var(--t3);font-style:italic}
+  .cap .ref{color:var(--accentText);font-weight:700;text-decoration:underline;text-decoration-thickness:2.5px;text-underline-offset:5px}
+  .cap .vague{text-decoration:underline dotted;text-decoration-thickness:2.5px;text-underline-offset:5px;text-decoration-color:var(--t3)}
+  .pill{position:absolute;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:99px;background:#2563EB;color:#fff;font-size:14px;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 6px 16px rgba(2,6,23,.35);white-space:nowrap}
+  .steps{display:flex;gap:6px;justify-content:center}.steps i{width:8px;height:8px;border-radius:99px;background:var(--track)}.steps i.on{width:22px;background:#14B8A6}
+  /* 200% font scale */
+  .xl .ttl b{font-size:30px;line-height:1.15}.xl .ttl span{font-size:22px}.xl .bar{flex-wrap:wrap;row-gap:8px}.xl .ttl{flex-basis:calc(100% - 56px)}.xl .bar .chip{margin-left:56px}
+  .xl .v{font-size:40px;line-height:1.1}.xl .s{font-size:24px;flex-wrap:wrap;gap:6px 14px}.xl .k{font-size:20px}
+  .xl .btn{height:64px;font-size:24px}.xl .btn.sq{width:64px}.xl .chip{height:40px;font-size:20px}
+  .xl .canvas{height:220px}.xl .cap{font-size:40px;line-height:1.3}
+  /* graph classes */
+  .g-grid{stroke:var(--grid)} .g-ax{stroke:var(--axis);fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+  .g-glow{stroke:var(--glow);fill:none;stroke-width:14;stroke-linecap:round} .g-curve{stroke:var(--curve);fill:none;stroke-width:5;stroke-linecap:round}
+  .g-pt{fill:var(--pt)} .g-lbg{fill:var(--lblBg);stroke:var(--lblLine)} .g-lt{fill:var(--lbl);font-family:"Atkinson Hyperlegible Next",sans-serif;font-weight:700;font-size:15px}
+  .g-axt{fill:var(--t4);font-size:12px;font-family:sans-serif}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+  <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7.5h8.5M18.5 7.5H20M4 16.5h1.5M11.5 16.5H20"/><circle cx="15.5" cy="7.5" r="2.5"/><circle cx="8.5" cy="16.5" r="2.5"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8.5a2 2 0 0 1 2-2h1.8l1.4-2h5.6l1.4 2H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.8" r="3.3"/></symbol>
+  <symbol id="i-camoff" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 4.5h5.6l1.4 2H18a2 2 0 0 1 2 2v7.5M20 19H6a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
+  <symbol id="i-tone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h3l4.5-4v12L7 14H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.3 6.6a7.6 7.6 0 0 1 0 10.8"/></symbol>
+  <symbol id="i-vibrate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="16" rx="2"/><path d="M4.5 9l-1.5 1.5L4.5 12 3 13.5 4.5 15M19.5 9l1.5 1.5-1.5 1.5 1.5 1.5-1.5 1.5"/></symbol>
+  <symbol id="i-summary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h11M4 11.5h8M4 16.5h6"/><path d="M15.5 12.5l5 3.25-5 3.25z" fill="currentColor"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6l-6 6 6 6M7.5 6v12"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6l6 6-6 6M16.5 6v12"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4.6L3.4 17a2 2 0 0 0 1.7 3h13.8a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4"/><circle cx="12" cy="16.8" r=".6" fill="currentColor"/></symbol>
+  <symbol id="i-retake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4v4h-4"/><circle cx="12" cy="12" r="2.2"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18.5L8 6l5 12.5M4.8 14h6.4M14.5 18.5l3.25-7.5L21 18.5M15.6 16h4.3"/></symbol>
+  <symbol id="i-ready" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></symbol>
+  <symbol id="i-speak" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M8 11h.01M12 11h.01M16 11h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M6.5 10.5L12 16l5.5-5.5M5 20h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-raba" viewBox="0 0 24 24" fill="none" stroke-linecap="round"><path d="M2.5 17.5C7 16.8 8.6 8.5 12 8.5s5 7 9.5 7" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="8.3" r="2.6" fill="#14B8A6" stroke="#fff" stroke-width="1.6"/></symbol>
+  <symbol id="i-sorot" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="2"/><path d="M7 10h10M7 14h5" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="14" r="2.3" fill="#14B8A6" stroke="#fff" stroke-width="1.6"/></symbol>
+  <symbol id="logo-dark" viewBox="0 0 100 100"><clipPath id="lcd"><rect width="100" height="100" rx="22"/></clipPath><g clip-path="url(#lcd)"><rect width="100" height="100" fill="#1E293B"/><path d="M-2 69 C20 62 38 24.3 58.6 24.3 C77 24.3 88 46 102 57.5 V102 H-2Z" fill="#2563EB"/><path d="M-2 69 C20 62 38 24.3 58.6 24.3 C77 24.3 88 46 102 57.5" fill="none" stroke="#fff" stroke-width="8.5"/></g><rect x=".5" y=".5" width="99" height="99" rx="21.5" fill="none" stroke="rgba(255,255,255,.08)"/><circle cx="58.6" cy="24.3" r="6.4" fill="#14B8A6" stroke="#fff" stroke-width="3.4"/></symbol>
+  <symbol id="logo-light" viewBox="0 0 100 100"><clipPath id="lcl"><rect width="100" height="100" rx="22"/></clipPath><g clip-path="url(#lcl)"><rect width="100" height="100" fill="#0F172A"/><path d="M-2 69 C20 62 38 24.3 58.6 24.3 C77 24.3 88 46 102 57.5 V102 H-2Z" fill="#2563EB"/><path d="M-2 69 C20 62 38 24.3 58.6 24.3 C77 24.3 88 46 102 57.5" fill="none" stroke="#fff" stroke-width="8.5"/></g><circle cx="58.6" cy="24.3" r="6.4" fill="#14B8A6" stroke="#fff" stroke-width="3.4"/></symbol>
+</defs></svg>
+
+<div id="root"></div>
+<script>
+const PAGE="p2a";
+const I=(id,st="")=>`<svg class="ic" style="${st}"><use href="#i-${id}"/></svg>`;
+const sb=`<div class="sb"><span>09.41</span><span>82%</span></div>`;
+const topbar=(title,sub,chip="")=>`<div class="bar"><div class="ib">${I("back")}</div><div class="ttl"><b>${title}</b><span>${sub}</span></div>${chip}</div>`;
+const chipT=(t,still)=>`<span class="chip"><span class="dot${still?" still":""}"></span>${t}</span>`;
+const watched=chipT("Dipantau");
+const rabaCtrl=`<div class="ctrl"><div class="btn secondary sq">${I("prev")}</div><div class="btn primary">${I("summary")}Ringkasan</div><div class="btn secondary sq">${I("next")}</div></div>`;
+const CURVE="M50 185 C100 180 130 60 170 60 S240 170 300 175";
+const tealPt=(x,y,r=9)=>`<circle cx="${x}" cy="${y}" r="${r*3.3}" fill="#14B8A6" fill-opacity=".08"/><circle cx="${x}" cy="${y}" r="${r*2.2}" fill="none" stroke="#14B8A6" stroke-opacity=".45" stroke-width="1.5"/><circle cx="${x}" cy="${y}" r="${r}" fill="#14B8A6" stroke="#fff" stroke-width="3.5"/>`;
+function graph({finger=null,uncertain=false,talkback=false,empty=false,dim=false}={}){
+  const grid=Array.from({length:9},(_,i)=>`<line class="g-grid" x1="${30+i*35}" y1="10" x2="${30+i*35}" y2="230"/>`).join("")+Array.from({length:7},(_,i)=>`<line class="g-grid" x1="10" y1="${20+i*35}" x2="315" y2="${20+i*35}"/>`).join("");
+  if(empty) return `<svg viewBox="0 0 320 240" width="100%" height="100%" style="position:absolute;inset:0;padding:22px 8px 12px">${grid}</svg>`;
+  const lab=(x,y,t,dx=0,dy=-22)=>`<circle class="g-pt" cx="${x}" cy="${y}" r="5"/><rect class="g-lbg" x="${x+dx-14}" y="${y+dy-14}" width="28" height="24" rx="7"/><text class="g-lt" x="${x+dx}" y="${y+dy+3.5}" text-anchor="middle">${t}</text>`;
+  const c=uncertain?`<circle class="g-pt" cx="300" cy="175" r="5"/><rect x="274" y="126" width="34" height="26" rx="7" fill="rgba(245,158,11,.16)" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="4 3"/><text x="291" y="144" fill="#F59E0B" font-family="sans-serif" font-weight="700" font-size="16" text-anchor="middle">?</text>`:lab(300,175,"C",-8);
+  return `<svg viewBox="0 0 320 240" width="100%" height="100%" style="position:absolute;inset:0;padding:22px 8px 12px;${dim?"opacity:.45":""}">${grid}
+    <path class="g-ax" d="M40 214 V18 M33 26 L40 16 L47 26"/><path class="g-ax" d="M28 200 H310 M302 193 L312 200 L302 207"/>
+    <text class="g-axt" x="22" y="24">y</text><text class="g-axt" x="306" y="222">x</text>
+    <path class="g-glow" d="${CURVE}"/><path class="g-curve" d="${CURVE}"/>
+    ${lab(50,185,"A",12,-22)}${lab(170,60,"B",0,-24)}${c}
+    ${talkback?`<rect x="150" y="20" width="40" height="36" rx="9" fill="none" stroke="#22C55E" stroke-width="3.5"/>`:""}
+    ${finger?tealPt(finger[0],finger[1]):""}</svg>`;
+}
+function board({hl=false,black=false,blur=false,far=false}={}){
+  const ink=black?"#E5E7EB":"#1F2937";
+  const bg=black?`<linearGradient id="bb" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#2B3A33"/><stop offset="1" stop-color="#1A2420"/></linearGradient>`:`<linearGradient id="wb" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#F8FAFC"/><stop offset="1" stop-color="#CBD5E1"/></linearGradient>`;
+  const ring=hl?`<circle cx="170" cy="60" r="20" fill="none" stroke="#0F172A" stroke-width="9" stroke-opacity=".85"/><circle cx="170" cy="60" r="20" fill="none" stroke="#fff" stroke-width="6"/><circle cx="170" cy="60" r="20" fill="none" stroke="#14B8A6" stroke-width="3.5"/><rect x="195" y="30" width="30" height="24" rx="12" fill="#14B8A6" stroke="#fff" stroke-width="2"/><text x="210" y="46.5" fill="#0F172A" font-family="Atkinson Hyperlegible Next,sans-serif" font-weight="700" font-size="14" text-anchor="middle">B</text>`:"";
+  return `<svg viewBox="0 0 320 240" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" style="position:absolute;inset:0;${blur?"filter:blur(2.5px)":""}">
+    <defs>${bg}</defs><rect width="320" height="240" fill="url(#${black?"bb":"wb"})"/>
+    <g transform="${far?"translate(100 75) scale(.38)":""}">
+    <g stroke="${ink}" stroke-width="3" fill="none" stroke-linecap="round" opacity="${black?.9:1}"><path d="M41 214 Q39 120 41 18"/><path d="M28 201 Q170 198 309 200"/><path d="M50 186 C101 181 128 62 171 59 S238 171 301 174" stroke-width="3.5"/></g>
+    <g fill="${ink}" font-family="'Comic Sans MS','Segoe Print',cursive" font-size="20" font-weight="700"><text x="56" y="178">A</text><text x="120" y="52">B</text><text x="292" y="166">C</text><text x="236" y="104" font-size="14">y = f(x)</text></g>
+    ${ring}</g></svg>`;
+}
+/* camera shell */
+function cam({boardOpts={},boardBox=true,status,ctrl,chip,white=false}){
+  return `<div style="position:absolute;inset:0;background:#050814"></div><div style="position:relative">${sb}</div>
+  ${boardBox?`<div style="position:absolute;left:30px;right:30px;top:150px;height:250px;transform:rotate(-2.5deg);border-radius:6px;overflow:hidden;filter:brightness(.8) saturate(.8)">${board(boardOpts)}</div>`:`<div style="position:absolute;inset:34px 0 0;background:radial-gradient(80% 60% at 40% 40%,#3a3a35,#14140f 70%)"></div><div style="position:absolute;left:40px;top:300px;width:200px;height:60px;border-radius:8px;background:#5b4a3a;opacity:.5;transform:rotate(8deg)"></div>`}
+  <svg style="position:absolute;left:18px;top:132px" width="324" height="290" fill="none" stroke="${boardBox&&!boardOpts.far&&!boardOpts.blur&&!white?"#14B8A6":"rgba(255,255,255,.55)"}" stroke-width="4" stroke-linecap="round"><path d="M4 36V4h32M288 4h32v32M320 254v32h-32M36 286H4v-32"/></svg>
+  <div class="bar" style="position:relative"><div class="ib" style="background:rgba(15,23,42,.7)">${I("close")}</div><div style="flex:1"></div>${chip||`<span class="chip neutral">${I("camera")}Kamera aktif · offline</span>`}</div>
+  <div style="position:absolute;left:16px;right:16px;bottom:92px">${status}</div>
+  <div class="ctrl">${ctrl}</div>`;
+}
+const camStatus=(kick,title,sub,{dot="pulse",tone="",prog=null}={})=>`<div class="card ${tone}" style="margin:0;background:${tone?"":"rgba(22,32,51,.96)"}">
+  <div class="k" ${tone==="warn"?'style="color:var(--warnText)"':tone==="danger"?'style="color:var(--dangerText)"':""}>${kick}</div>
+  <div style="display:flex;align-items:center;gap:12px;margin-top:8px">${dot==="pulse"?'<span class="dot" style="width:12px;height:12px"></span>':dot==="none"?"":dot}<b style="font-size:20px;letter-spacing:-.02em;color:#F8FAFC">${title}</b></div>
+  ${prog!==null?`<div class="prog" style="margin:14px 0 10px"><i style="width:${prog}%"></i></div>`:'<div style="height:8px"></div>'}
+  <div style="font-size:14px;color:#94A3B8;font-weight:500;line-height:1.45">${sub}</div></div>`;
+const spoken=`${I("speak")}Diucapkan`;
+
+/* home */
+const homeHead=(light)=>`<div style="padding:10px 20px 0;display:flex;align-items:center;gap:10px"><svg width="38" height="38"><use href="#logo-${light?"light":"dark"}"/></svg><b style="font-size:20px;font-weight:700;letter-spacing:-.02em">Raba<span style="color:${light?"#2563EB":"#60A5FA"}">Ruang</span></b><div style="flex:1"></div><div class="ib">${I("settings")}</div></div>`;
+function homeCard(){return `<div style="margin:0 16px;padding:16px;border-radius:20px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)">
+  <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:28px;letter-spacing:-.03em">Raba</b><span class="k" style="font-size:11px">Mode utama</span></div>
+  <div style="font-size:15px;line-height:1.45;color:var(--t2);font-weight:500;margin-top:4px">Jelajahi grafik di papan dengan sentuhan, suara, dan getar.</div>
+  <div style="margin-top:14px;height:150px;border-radius:14px;background:var(--recess);box-shadow:inset 0 0 0 1px var(--line);position:relative;overflow:hidden">
+  <svg viewBox="0 0 296 150" width="100%" height="100%" style="position:absolute;inset:0"><path class="g-glow" d="M0 128 C70 124 105 34 150 34 S232 118 296 120" stroke-width="12"/><path class="g-curve" d="M0 128 C70 124 105 34 150 34 S232 118 296 120" stroke-width="4"/>${tealPt(104,66,7)}<rect class="g-lbg" x="137" y="6" width="26" height="20" rx="6"/><text class="g-lt" x="150" y="20" text-anchor="middle" style="font-size:12px">B</text></svg></div>
+  <div class="btn primary" style="margin-top:14px">Mulai Raba ${I("arrow","width:18px;height:18px")}</div></div>`;}
+const sorotRow=`<div class="card" style="height:76px;display:flex;align-items:center;gap:14px;padding:0 16px"><div class="ib" style="box-shadow:none">${I("sorot")}</div><div style="flex:1"><b style="font-size:17px">Sorot</b><div style="font-size:14px;color:var(--t3);font-weight:500">Takarir + penanda di papan</div></div>${I("arrow","color:var(--t4)")}</div>`;
+const home=(light,setupBanner=false)=>`${sb}${homeHead(light)}<div class="h1" style="padding-top:22px">Pilih cara belajar</div><div class="lead" style="padding-bottom:16px">${setupBanner?"":"Semua diproses di ponsel, tanpa internet."}</div>
+  ${setupBanner?`<div class="card warn" style="margin:0 16px 12px;display:flex;align-items:center;gap:12px">${I("down","color:var(--warnText)")}<div style="flex:1"><b style="font-size:15px">Siapkan offline · 1 dari 3</b><div class="prog" style="margin-top:8px"><i style="width:33%;background:#F59E0B"></i></div></div>${I("chev","color:var(--t3)")}</div>`:""}
+  ${homeCard()}${sorotRow}
+  ${setupBanner?"":`<div style="position:absolute;left:20px;right:20px;bottom:24px;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--t3);font-weight:500">${I("ready","width:18px;height:18px;color:var(--accentText)")}Siap dipakai offline</div>`}`;
+
+/* sorot */
+const sorotTop=(chip)=>topbar("Sorot","Takarir offline",chip);
+const sorotCtrl=`<div class="ctrl"><div class="btn secondary sq">${I("text")}</div><div class="btn danger">${I("stop")}Berhenti mendengar</div></div>`;
+const sorot=({boardOpts={hl:true},capHtml,chip=chipT("Mendengar"),ctrl=sorotCtrl,extra=""}={})=>`${sb}${sorotTop(chip)}
+  <div style="margin:0 16px;height:250px;border-radius:16px;overflow:hidden;position:relative;box-shadow:inset 0 0 0 1px var(--line)">${board(boardOpts)}</div>
+  ${capHtml}${extra}${ctrl}`;
+const capHl=`<div class="cap"><div class="old">Dari titik A kurvanya</div><div>lalu naik sampai <span class="ref">titik B</span></div><div class="int">kemudian turun lagi…</div></div>`;
+
+/* raba */
+const raba=({g={},card,ctrl=rabaCtrl,chip=watched,sub="3 titik berlabel",extra=""})=>`${sb}${topbar("Grafik fungsi",sub,chip)}<div class="canvas">${graph(g)}${extra}</div>${card}${ctrl}`;
+const readCard=(k,v,s,tone="")=>`<div class="card ${tone}"><div class="k" ${tone==="warn"?'style="color:var(--warnText)"':""}>${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+
+const P1=[
+ {t:"Kamera live · membaca",h:cam({status:camStatus(spoken,"Papan terlihat. Membaca.","Tahan ponsel tetap diam",{prog:62}),ctrl:`<div class="btn secondary">${I("camera")}Ambil sekarang</div>`})},
+ {t:"Raba · menjelajah",h:raba({g:{finger:[125,103]},card:readCard("Di bawah jari","Kurva, naik",`<span>${I("tone")}Nada naik</span><span>${I("vibrate")}Getar</span>`)})},
+ {t:"Raba · label tidak yakin",h:raba({g:{finger:[300,175],uncertain:true},chip:`<span class="chip amber">${I("warn")}1 kurang jelas</span>`,card:readCard(`${I("warn")}Kurang yakin`,"Tulisan tidak terbaca","Bagian ini buram di foto.","warn"),ctrl:`<div class="ctrl"><div class="btn secondary sq">${I("prev")}</div><div class="btn warn">${I("retake")}Foto ulang</div><div class="btn secondary sq">${I("next")}</div></div>`})},
+ {t:"Raba · TalkBack di B",h:raba({g:{talkback:true},card:readCard("Fokus TalkBack","Titik B","Puncak kurva · label 2 dari 3")})},
+ {t:"Sorot · dengan sorotan",h:sorot({capHtml:capHl})},
+ {t:"Beranda",h:home(false)},
+];
+const P2a=[
+ {t:"Kamera · terlalu jauh",n:"Petunjuk arah, bukan error. Bingkai putih, belum teal.",h:cam({boardOpts:{far:true},status:camStatus(spoken,"Terlalu jauh. Dekatkan ponsel.","Papan masih terlalu kecil untuk dibaca.",{dot:"none"}),ctrl:`<div class="btn secondary">${I("camera")}Ambil sekarang</div>`})},
+ {t:"Kamera · gambar buram",n:"Sama, untuk gerakan atau fokus.",h:cam({boardOpts:{blur:true},status:camStatus(spoken,"Gambar buram. Tahan diam.","Tunggu sampai bingkai berubah teal.",{dot:"none"}),ctrl:`<div class="btn secondary">${I("camera")}Ambil sekarang</div>`})},
+ {t:"Kamera · gagal baca",n:"Error selalu: sebab + satu tindakan.",h:cam({status:camStatus(`${I("warn")}Belum terbaca`,"Papan belum bisa dibaca","Coba dekatkan ponsel atau tambah cahaya.",{dot:"none",tone:"warn"}),white:true,ctrl:`<div class="btn primary">${I("retake")}Coba lagi</div>`})},
+ {t:"Raba · papan tidak dipantau",n:"Ponsel diturunkan: papan terakhir tetap bisa dijelajahi.",h:raba({g:{},chip:`<span class="chip off"><span class="dot grey"></span>Tidak dipantau</span>`,card:readCard(`${I("camoff")}Kamera lepas dari papan`,"Papan terakhir","Perubahan di papan tidak sedang dipantau.",""),ctrl:`<div class="ctrl"><div class="btn secondary">${I("camera")}Pantau lagi</div><div class="btn primary">${I("summary")}Ringkasan</div></div>`})},
+ {t:"Raba · papan berubah",n:"Tidak pernah berganti di bawah jari. Ditahan sampai diminta.",h:raba({g:{},card:`<div class="card teal"><div class="k" style="color:var(--accentText)"><span class="dot still" style="width:8px;height:8px"></span>Papan berubah</div><div class="v" style="font-size:22px">Ada papan baru</div><div class="s">Papan ini tetap sampai kamu memuat yang baru.</div></div>`,ctrl:`<div class="ctrl"><div class="btn secondary">Nanti</div><div class="btn primary">${I("retake")}Muat papan baru</div></div>`})},
+ {t:"Raba · tidak ada grafik",n:"Tetap sebut apa yang terbaca.",h:raba({g:{empty:true},sub:"Belum ada grafik",chip:chipT("Dipantau"),extra:`<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px"><div style="width:56px;height:56px;border-radius:16px;background:var(--fill);box-shadow:inset 0 0 0 1px var(--line2);display:grid;place-items:center">${I("raba","width:28px;height:28px;color:var(--t3)")}</div><b style="font-size:18px">Belum ada grafik terbaca</b><div style="font-size:14px;color:var(--t3);font-weight:500">Terbaca 2 tulisan: “Ujian”, “Bab 3”.</div></div>`,card:"",ctrl:`<div class="ctrl"><div class="btn primary">${I("retake")}Foto ulang</div></div>`})},
+];
+const P2b=[
+ {t:"Sorot · tanpa sorotan",n:"“bagian ini” tidak jelas: garis titik-titik, papan tidak ditandai.",h:sorot({boardOpts:{},capHtml:`<div class="cap"><div class="old">lalu naik sampai titik B</div><div>sekarang perhatikan <span class="vague">bagian ini</span></div><div class="int">karena…</div></div>`})},
+ {t:"Sorot · kembali ke live",n:"Gulir ke atas: tampilan diam, takarir tetap berjalan.",h:sorot({capHtml:`<div class="cap" style="height:166px;overflow:hidden"><div class="old">Kita mulai dari grafik fungsi.</div><div>Sumbu x adalah waktu,</div><div>sumbu y adalah harga.</div></div>`,extra:`<div class="pill" style="bottom:96px">${I("down","width:18px;height:18px")}Kembali ke live · 3 baris baru</div>`})},
+ {t:"Sorot · mic berhenti",n:"Takarir tidak pernah membeku diam-diam.",h:sorot({chip:`<span class="chip red">${I("mic")}Mic berhenti</span>`,capHtml:`<div class="card danger"><div class="k" style="color:var(--dangerText)">${I("warn")}Takarir berhenti</div><div class="v" style="font-size:22px">Mikrofon dipakai app lain</div><div class="s">Tutup app tersebut, lalu mulai lagi.</div></div>`,ctrl:`<div class="ctrl"><div class="btn primary">${I("mic")}Mulai lagi</div></div>`})},
+ {t:"Sorot · paket bahasa belum ada",n:"Sekali unduh, lalu bisa offline selamanya.",h:sorot({boardOpts:{},chip:`<span class="chip off"><span class="dot grey"></span>Belum siap</span>`,capHtml:`<div class="card warn"><div class="k" style="color:var(--warnText)">${I("down")}Perlu satu unduhan</div><div class="v" style="font-size:22px">Bahasa Indonesia offline belum terpasang</div><div class="s">Butuh internet sekali, ±45 MB.</div></div>`,ctrl:`<div class="ctrl"><div class="btn primary">${I("down")}Unduh di Pengaturan</div></div>`})},
+ {t:"Sorot · papan hitam",n:"Cincin putih + tepi navy: teal tetap terlihat.",h:sorot({boardOpts:{hl:true,black:true},capHtml:capHl})},
+ {t:"Beranda · persiapan belum lengkap",n:"Banner amber di atas, tetap bisa masuk mode.",h:home(false,true)},
+ {t:"Siapkan offline",n:"Satu checklist, status per baris.",h:`${sb}${topbar("Siapkan offline","Sekali saja, butuh internet")}
+   <div class="lead" style="padding-top:4px">Setelah ini, RabaRuang bekerja tanpa internet.</div>
+   <div class="list">
+    <div class="row">${I("ready","color:var(--accentText)")}<div style="flex:1"><b>Model baca tulisan</b><small>24 MB · Siap</small></div></div>
+    <div class="row">${I("tone")}<div style="flex:1"><b>Suara bahasa Indonesia</b><small>Mengunduh 45%</small><div class="prog" style="margin-top:8px"><i style="width:45%"></i></div></div></div>
+    <div class="row">${I("mic")}<div style="flex:1"><b>Takarir offline</b><small>45 MB · Untuk Sorot</small></div><div class="btn secondary" style="flex:none;height:40px;font-size:14px;padding:0 14px">Unduh</div></div>
+   </div>
+   <div class="ctrl"><div class="btn primary" style="opacity:.5">Selesai</div></div>`},
+ {t:"Siapkan offline · tidak didukung",n:"Jujur soal batas perangkat.",h:`${sb}${topbar("Siapkan offline","Sekali saja, butuh internet")}
+   <div class="lead" style="padding-top:4px">Setelah ini, RabaRuang bekerja tanpa internet.</div>
+   <div class="list">
+    <div class="row">${I("ready","color:var(--accentText)")}<div style="flex:1"><b>Model baca tulisan</b><small>24 MB · Siap</small></div></div>
+    <div class="row">${I("ready","color:var(--accentText)")}<div style="flex:1"><b>Suara bahasa Indonesia</b><small>Siap</small></div></div>
+    <div class="row">${I("warn","color:var(--dangerText)")}<div style="flex:1"><b>Takarir offline</b><small style="color:var(--dangerText)">Tidak didukung ponsel ini. Sorot butuh Android 13+.</small></div></div>
+   </div>
+   <div class="ctrl"><div class="btn primary">Mulai pakai Raba</div></div>`},
+ {t:"Izin kamera & mic",n:"Penjelasan sebelum dialog Android.",h:`${sb}<div style="padding:60px 24px 0;display:flex;flex-direction:column;gap:14px">
+   <div style="display:flex;gap:10px"><div class="ib" style="width:56px;height:56px;border-radius:16px">${I("camera","width:26px;height:26px")}</div><div class="ib" style="width:56px;height:56px;border-radius:16px">${I("mic","width:26px;height:26px")}</div></div>
+   <b style="font-size:26px;letter-spacing:-.025em;line-height:1.2">RabaRuang perlu kamera untuk membaca papan</b></div>
+   <div class="list" style="margin-top:18px">
+    <div class="row">${I("lock","color:var(--accentText)")}<div><b>Diproses di ponsel</b><small>Gambar tidak dikirim ke mana pun.</small></div></div>
+    <div class="row">${I("close","color:var(--accentText)")}<div><b>Tidak disimpan</b><small>Bingkai kamera dihapus setelah dibaca.</small></div></div>
+    <div class="row">${I("mic","color:var(--accentText)")}<div><b>Mikrofon hanya untuk Sorot</b><small>Diminta saat kamu membuka Sorot.</small></div></div>
+   </div>
+   <div class="ctrl" style="flex-direction:column;gap:8px"><div class="btn primary" style="flex:none">Izinkan kamera</div><div class="btn ghost" style="flex:none;height:44px">Nanti saja</div></div>`},
+];
+const tut=(n,title,body,art,last)=>`${sb}<div class="bar"><div style="flex:1"></div><div class="btn ghost" style="flex:none;height:44px">Lewati</div></div>
+  <div class="canvas" style="height:300px">${art}</div>
+  <div style="padding:22px 20px 0"><div class="steps" style="justify-content:flex-start">${[1,2,3].map(i=>`<i class="${i===n?"on":""}"></i>`).join("")}</div>
+  <b style="display:block;font-size:24px;letter-spacing:-.025em;margin-top:14px">${title}</b><div style="font-size:15px;color:var(--t2);font-weight:500;line-height:1.5;margin-top:8px">${body}</div></div>
+  <div class="ctrl"><div class="btn primary">${last?"Mulai":"Lanjut"}${I("arrow","width:18px;height:18px")}</div></div>`;
+const artSwipe=`${graph({})}<svg viewBox="0 0 320 240" width="100%" height="100%" style="position:absolute;inset:0;padding:22px 8px 12px"><path d="M60 150 C110 145 135 70 170 70" fill="none" stroke="#14B8A6" stroke-width="2" stroke-dasharray="5 6"/>${tealPt(170,62)}</svg>`;
+const artPitch=`<svg viewBox="0 0 320 240" width="100%" height="100%" style="position:absolute;inset:0;padding:24px">${Array.from({length:13},(_,i)=>{const x=20+i*22;const h=[30,40,60,90,130,160,170,160,130,95,70,55,50][i];return `<rect x="${x}" y="${200-h}" width="12" height="${h}" rx="6" fill="${i===6?"#14B8A6":"#3B82F6"}" fill-opacity="${i===6?1:.25+h/300}"/>`}).join("")}<text class="g-axt" x="20" y="222">nada rendah</text><text class="g-axt" x="230" y="222">nada tinggi</text></svg>`;
+const artTB=`${graph({talkback:true})}<div style="position:absolute;left:16px;right:16px;bottom:14px;display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:var(--t3)"><span>← A</span><span style="color:var(--accentText)">B</span><span>C →</span></div>`;
+const settings=`${sb}${topbar("Pengaturan","")}
+  <div class="lbl">Tampilan</div><div style="padding:10px 16px 0"><div class="seg"><span class="on">Sistem</span><span>Gelap</span><span>Terang</span></div></div>
+  <div class="lbl">Takarir</div><div class="list"><div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><b>Ukuran teks</b><span style="font-size:14px;color:var(--t3);font-weight:600">28</span></div>
+   <div style="position:relative;height:24px;margin-top:10px"><div class="prog" style="position:absolute;left:0;right:0;top:9px"><i style="width:30%;background:#2563EB"></i></div><div style="position:absolute;left:30%;top:0;width:24px;height:24px;margin-left:-12px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4)"></div></div>
+   <div class="read" style="font-size:20px;margin-top:8px;color:var(--t2)">lalu naik sampai titik B</div></div></div>
+  <div class="lbl">Raba</div><div class="list"><div class="row">${I("tone")}<b style="flex:1">Nada mengikuti kurva</b><span class="tog"></span></div><div class="row">${I("vibrate")}<b style="flex:1">Getar</b><span class="tog"></span></div><div class="row">${I("summary")}<b style="flex:1">Ringkasan otomatis</b><span class="tog offt"></span></div></div>
+  <div class="lbl">Mode</div><div class="list"><div class="row">${I("raba")}<div style="flex:1"><b>Mode awal</b><small>Raba</small></div>${I("chev","color:var(--t4)")}</div></div>`;
+const dev=`${sb}${topbar("Menu developer","Untuk penguji, bukan pengguna",`<span class="chip off">v0.2</span>`)}
+  <div class="lbl">Waktu baca (Galaxy A55)</div><div class="list" style="font-variant-numeric:tabular-nums">
+   ${[["Cari papan","0,21"],["Garis & bentuk","0,84"],["Baca tulisan","4,62"],["Susun papan","0,05"]].map(([a,b])=>`<div class="row" style="padding:11px 16px"><b style="flex:1;font-weight:500">${a}</b><span class="read" style="font-weight:700">${b} dtk</span></div>`).join("")}
+   <div class="row" style="padding:11px 16px"><b style="flex:1">Total</b><span class="read" style="font-weight:700;color:var(--accentText)">5,72 dtk</span></div></div>
+  <div class="lbl">Tulisan terbaca</div><div class="list">${[["“B”","96%",""],["“A”","91%",""],["“y = f(x)”","74%",""],["“C?”","38%","warn"]].map(([a,b,w])=>`<div class="row" style="padding:11px 16px"><span class="read" style="flex:1;font-size:16px;font-weight:700">${a}</span><span style="font-size:14px;font-weight:600;color:${w?"var(--warnText)":"var(--t3)"}">${b}</span></div>`).join("")}</div>
+  <div class="lbl">Kamera</div><div style="padding:10px 16px 0;display:flex;gap:8px">${[["tajam","0,82"],["tinta","0,14"],["gerak","0,03"]].map(([a,b])=>`<div class="card" style="margin:0;flex:1;padding:10px 12px"><div class="k" style="font-size:11px">${a}</div><div class="read" style="font-size:20px;font-weight:700">${b}</div></div>`).join("")}</div>`;
+const P3=[
+ {t:"Tutorial 1 · geser jari",h:tut(1,"Geser jari di atas gambar","Jari di atas kurva terasa bergetar, dan label diucapkan saat jari berhenti.",artSwipe)},
+ {t:"Tutorial 2 · dengar nada",h:tut(2,"Nada tinggi = kurva tinggi","Makin tinggi kurva di bawah jari, makin tinggi nadanya. Di area kosong terdengar tik pelan.",artPitch)},
+ {t:"Tutorial 3 · melompat",h:tut(3,"Lompat antarbagian","Dengan TalkBack, geser kiri atau kanan untuk pindah dari sumbu ke kurva lalu ke titik berlabel.",artTB,true)},
+ {t:"Pengaturan",h:settings},
+ {t:"Menu developer",h:dev},
+ {t:"Raba · teks 200%",cls:"xl",h:raba({g:{finger:[125,103]},card:readCard("Di bawah jari","Kurva, naik",`<span>${I("tone")}Nada naik</span><span>${I("vibrate")}Getar</span>`),ctrl:`<div class="ctrl"><div class="btn secondary sq">${I("prev")}</div><div class="btn primary">Ringkasan</div><div class="btn secondary sq">${I("next")}</div></div>`})},
+ {t:"Sorot · teks 200%",cls:"xl",h:sorot({capHtml:`<div class="cap"><div>lalu naik sampai <span class="ref">titik B</span></div></div>`,ctrl:`<div class="ctrl"><div class="btn secondary sq">${I("text")}</div><div class="btn danger">${I("stop")}Berhenti</div></div>`})},
+ {t:"Raba · tema terang",cls:"light",h:raba({g:{finger:[125,103]},card:readCard("Di bawah jari","Kurva, naik",`<span>${I("tone")}Nada naik</span><span>${I("vibrate")}Getar</span>`)})},
+ {t:"Sorot · tema terang",cls:"light",h:sorot({capHtml:capHl})},
+ {t:"Beranda · tema terang",cls:"light",h:home(true)},
+];
+const pages={
+ p2a:[["P2 · Kamera & Raba","state yang dibutuhkan app sebelum 30 Nov",P2a]],
+ p2b:[["P2 · Sorot, beranda, persiapan & izin","",P2b]],
+ p3:[["P3 · Tutorial, pengaturan, developer, teks besar, tema terang","",P3]],
+ p1:[["P1 · Layar video","",P1]],
+};
+document.getElementById("root").innerHTML=pages[PAGE].map(([title,sub,list])=>`<div class="sec">${title}<span>${sub}</span></div><div class="grid">${list.map(s=>`<div class="cell"><div class="frame"><div class="phone ${s.cls||""}">${s.h}</div></div><div class="note"><b>${s.t}</b>${s.n||""}</div></div>`).join("")}</div>`).join("");
+</script>
+</body></html>
