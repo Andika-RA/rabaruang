@@ -10,6 +10,21 @@
 
 **Spec:** [redesign.md](redesign.md), screens in [Figma](https://www.figma.com/design/8OzhziFSb8QS3GVkzKyNOU) and [mock/](mock/). Research: [../research/accessible-design.md](../research/accessible-design.md).
 
+## Revision after council round 1 (Claude Opus 6/10, Gemini 6/10)
+
+Both reviewers: the architecture is right, the sequencing is wrong for a 30 Nov video. Nothing is dropped; the work is split into two phases.
+
+**Phase A — video-critical, restyle in place (28 Nov), APK on the A55 the same night.** Keep the camera loop in `live.tsx` and `BoardView` in `board.tsx` (proven on the A55) and restyle them instead of moving them:
+
+1. A1: dark tokens, fonts through `android.fonts` `fontDefinitions` (a flat path list would fall back to Roboto), icons, Button / IconButton / Chip / TopBar / ReadoutCard / CameraStatus.
+2. A2: home P1/06 picks the mode → `/live?mode=raba|sorot`; tabs removed; the Hasil content moves to a plain `/dev` route; app name "RabaRuang".
+3. A3: aiming P1/01. Progress is indeterminate (reading has no progress events). Frame guide is teal only when `aim` is `siap`/`membaca`. "Ambil sekarang" forces a read of the next frame, or it is not shown. Once a board is read, the camera keeps today's 72×96 size but sits behind the screen with `pointerEvents="none"` and `importantForAccessibility="no-hide-descendants"`.
+4. A4: Raba P1/02–04. Dark vector canvas from board data, an explicit `uncertain` flag on marks (not the string check), readout card, ◀ Ringkasan ▶ stepping through `canvasNodes` order. TalkBack keeps the JS spots, sorted axes → curve → marks left-to-right, each ≥ 48 dp. App `speak()` is skipped while a screen reader is on. "Foto ulang" re-reads the whole board; no "bagian ini".
+5. A5: Sorot P1/05 + P2/07. `matchSentence` also returns the matched phrase so the caption underlines it; vague words get a plain grey underline. Interim text is grey, not italic.
+6. A6: release APK; Praffi checks the 5 video beats offline on the A55.
+
+**Phase B — right after the video:** Task 6 native canvas (no `accessibility*` props on the native view, `invalidateRoot()` on node changes, A55-only verification), the explicit "Muat papan baru" flow (remember dismissed board shapes, keep auto-apply in Sorot, `forget()` dropped photos), setup checklist, permission explainer, settings + light theme + prefs, tutorial, remaining P2 states, caption scroll-back, the `useBoardSession` move, and the 200% pass. Tasks 1–9 below stay the reference for Phase B.
+
 ## Global Constraints
 
 - Colours, radii, type and component specs exactly as `redesign.md` → Design system (navy `#0F172A`, blue `#2563EB`, teal `#14B8A6`, etc.). Banned as text: blue `#2563EB` on navy, teal `#14B8A6` on white.
