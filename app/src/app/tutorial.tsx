@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { AccessibilityInfo, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Rect, Text as SvgText } from "react-native-svg";
 import { project, SAMPLE_GRAPH } from "../lib/board";
@@ -43,6 +43,8 @@ export default function Tutorial() {
       <View style={s.top}>
         <Button type="ghost" label="Lewati" onPress={finish} />
       </View>
+      {/* Scrolls at large text sizes; the button below always stays on screen. */}
+      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 12 }}>
       <View style={[s.art, { width, height }]} accessible={false} importantForAccessibility="no-hide-descendants">
         {step === 1 ? <Pitch width={width} height={height} /> : <RabaCanvas view={view} width={width} height={height} finger={step === 0 ? { x: b.x, y: b.y } : null} ring={step === 2 ? b.source : null} />}
       </View>
@@ -55,7 +57,7 @@ export default function Tutorial() {
         {STEPS[step]!.title}
       </Text>
       <Text style={[type.lead, { color: t.text2 }]}>{STEPS[step]!.body}</Text>
-      <View style={{ flex: 1 }} />
+      </ScrollView>
       <Button type="primary" label={step < 2 ? "Lanjut" : "Mulai"} trailing="arrow" onPress={() => (step < 2 ? go(step + 1) : finish())} />
     </View>
   );

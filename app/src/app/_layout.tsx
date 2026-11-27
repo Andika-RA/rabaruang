@@ -2,6 +2,7 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useColorScheme } from "react-native";
 import { setTelemetryEnabled } from "react-native-executorch";
+import { OcrProvider } from "../lib/ocr";
 import { forgetOldPhotos } from "../lib/read-board";
 import { usePrefs } from "../lib/use-prefs";
 import { applyScheme, t } from "../ui/theme";
@@ -17,10 +18,10 @@ export default function Layout() {
   const scheme = prefs.theme === "system" ? (system === "light" ? "light" : "dark") : prefs.theme;
   applyScheme(scheme);
   return (
-    <>
+    <OcrProvider>
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       {/* A new key remounts every screen, so all of them pick up the palette. */}
       <Stack key={scheme} screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg }, animation: "fade" }} />
-    </>
+    </OcrProvider>
   );
 }

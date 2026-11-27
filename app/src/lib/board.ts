@@ -117,11 +117,12 @@ export type Match =
   | { element: null; how: "none"; phrase?: undefined };
 
 // The words of `name` as they appear in `sentence`, keeping the speaker's case.
-// Whole words only: "ini" must not be found inside "lainnya".
-const heard = (sentence: string, name: string) => {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return sentence.match(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu"))?.[0] ?? name;
-};
+// Whole words only: "ini" must not be found inside "lainnya" or "Kini".
+const wholeWord = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu");
+const heard = (sentence: string, name: string) => sentence.match(wholeWord(name))?.[0] ?? name;
+
+// Where `phrase` stands in `text` as a whole word, or -1. The caption marks it there.
+export const findPhrase = (text: string, phrase: string) => text.search(wholeWord(phrase));
 
 // Picks the part of the board a sentence is about. "pointing" means the lecturer
 // said something like "ini" with no name, so the words alone cannot say where.

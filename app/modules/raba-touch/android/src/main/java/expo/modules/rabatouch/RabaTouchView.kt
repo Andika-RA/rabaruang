@@ -64,7 +64,10 @@ class RabaTouchView(context: Context, appContext: AppContext) : ExpoView(context
     tolerance = (dp * density).toFloat()
   }
 
-  // With TalkBack on, a sliding finger arrives here as hover events.
+  // With TalkBack on, a sliding finger arrives here as hover events. The view
+  // claims every hover, even over empty canvas: the helper alone returns false
+  // there, and then the parent stops sending moves and the final exit, so the
+  // finger would never be reported as lifted.
   override fun dispatchHoverEvent(event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_HOVER_ENTER -> {
@@ -73,8 +76,10 @@ class RabaTouchView(context: Context, appContext: AppContext) : ExpoView(context
       }
       MotionEvent.ACTION_HOVER_MOVE -> explore(event, "hover")
       MotionEvent.ACTION_HOVER_EXIT -> onTouching(mapOf("down" to false))
+      else -> return helper.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
     }
-    return helper.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+    helper.dispatchHoverEvent(event)
+    return true
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {

@@ -29,3 +29,10 @@ test("camera glass keeps white text at 7:1 even over a pure white board", () => 
   expect(contrast(tokens.dark.text1, blend(GLASS.tint, GLASS.alpha, "#FFFFFF"))).toBeGreaterThanOrEqual(7);
   expect(contrast(tokens.dark.text3, blend(GLASS.tint, GLASS.alpha, "#FFFFFF"))).toBeGreaterThanOrEqual(3);
 });
+
+test("amber and red chip text stay readable in both themes", () => {
+  for (const scheme of ["dark", "light"] as const) {
+    expect(contrast(tokens[scheme].chipAmberText, tokens[scheme].bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(tokens[scheme].chipRedText, tokens[scheme].bg)).toBeGreaterThanOrEqual(4.5);
+  }
+});

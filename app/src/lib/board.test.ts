@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from "bun:test";
-import { SAMPLE_GRAPH, boardShape, fixCaption, hitTest, isNewBoard, matchSentence, project, rabaNodes } from "./board";
+import { SAMPLE_GRAPH, boardShape, fixCaption, hitTest, findPhrase, isNewBoard, matchSentence, project, rabaNodes } from "./board";
 
 const view = project(SAMPLE_GRAPH, 1000, 1000);
 
@@ -80,4 +80,10 @@ test("a board the student put off with Nanti is not offered again; a new drawing
   expect(isNewBoard(twoCurves, known, new Set([twoCurves]))).toBe(false);
   expect(isNewBoard(known, known, new Set())).toBe(false);
   expect(isNewBoard("", known, new Set())).toBe(false);
+});
+
+test("the caption marks the phrase as a whole word, not inside another word", () => {
+  expect(findPhrase("Kini perhatikan bagian ini", "ini")).toBe(23);
+  expect(findPhrase("lalu naik sampai titik B", "titik B")).toBe(17);
+  expect(findPhrase("tidak ada", "ini")).toBe(-1);
 });

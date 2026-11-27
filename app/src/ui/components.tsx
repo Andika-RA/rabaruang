@@ -132,8 +132,8 @@ export function Point({ size = 10, grey = false }: { size?: number; grey?: boole
 const CHIP = themed(() => ({
   tealPulse: { bg: t.chipTealBg, ring: t.chipTealRing, text: t.chipTealText },
   tealStill: { bg: t.chipTealBg, ring: t.chipTealRing, text: t.chipTealText },
-  amber: { bg: "rgba(245,158,11,0.14)", ring: t.warnRing, text: "#FEF3C7" },
-  red: { bg: "rgba(239,68,68,0.16)", ring: t.dangerRing, text: "#FEE2E2" },
+  amber: { bg: "rgba(245,158,11,0.14)", ring: t.warnRing, text: t.chipAmberText },
+  red: { bg: "rgba(239,68,68,0.16)", ring: t.dangerRing, text: t.chipRedText },
   neutral: { bg: `rgba(15,23,42,${GLASS.alpha})`, ring: GLASS.edge, text: tokens.dark.text1 },
   off: { bg: t.fill, ring: t.lineStrong, text: t.text2 },
 }) as const);
@@ -232,12 +232,21 @@ export function CameraStatus(props: { tone: "active" | "hint" | "warn"; kicker: 
 
 // Indeterminate bar: reading reports no progress, so none is faked.
 function Busy() {
-  const [x] = useState(() => new Animated.Value(0));
+  const [x] = useState(() => new Animated.Value(0.3));
   const [width, setWidth] = useState(0);
   useEffect(() => {
-    const loop = Animated.loop(Animated.timing(x, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));
-    loop.start();
-    return () => loop.stop();
+    // Static (a still bar) when the system asks for less motion.
+    let loop: Animated.CompositeAnimation | null = null;
+    let cancelled = false;
+    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
+      if (cancelled || reduce) return;
+      loop = Animated.loop(Animated.timing(x, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));
+      loop.start();
+    });
+    return () => {
+      cancelled = true;
+      loop?.stop();
+    };
   }, [x]);
   return (
     <View style={styles().track} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>

@@ -1,36 +1,28 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path, Rect, Text as SvgText } from "react-native-svg";
-import { models, useOpticalCharacterRecognizer } from "react-native-executorch";
 import { SAMPLE_GRAPH } from "../lib/board";
 import { checkOffline, downloadIndonesian, type Offline } from "../lib/captions";
 import { readPhoto } from "../lib/read-board";
 import { findIndonesianVoice } from "../lib/sound";
-import { setReading, setRecognizer } from "../lib/store";
+import { EMULATOR, useOcr } from "../lib/ocr";
+import { setReading } from "../lib/store";
 import { getPrefs, setPrefs } from "../lib/use-prefs";
 import { Button, Card, IconButton } from "../ui/components";
 import { Icon, Logo } from "../ui/icons";
 import { font, t, type, themed } from "../ui/theme";
 
-// The Mac's Android emulator crashes loading the text model (it advertises SME2
-// instructions the host cannot run), so the model is skipped there and only the
-// UI is testable. Real phones never match this.
-const EMULATOR = Platform.OS === "android" && /sdk_gphone|emu64|generic/i.test(String((Platform.constants as { Fingerprint?: string }).Fingerprint ?? ""));
-
 let openedOnLaunch = false; // the remembered mode opens once per app start
 
 export default function Home() {
   const insets = useSafeAreaInsets();
-  // About 24 MB, downloaded once, then cached on the phone for offline use.
-  const ocr = useOpticalCharacterRecognizer(models.ocr.PADDLE.PPOCRV6_SMALL.XNNPACK, { preventLoad: EMULATOR });
+  const ocr = useOcr();
   const [offline, setOffline] = useState<Offline | null>(null);
   const [voice, setVoice] = useState<boolean | null>(null);
   const [note, setNote] = useState("");
   const [open, setOpen] = useState(false);
-
-  useEffect(() => setRecognizer(ocr.recognizeCharacters ?? null), [ocr.recognizeCharacters]);
 
   const refresh = useCallback(() => {
     checkOffline().then(setOffline);
@@ -61,6 +53,7 @@ export default function Home() {
   // The pick is remembered and opened straight away next launch (settings can
   // switch that off). Raba starts with the tutorial the first time.
   const start = (mode: "raba" | "sorot") => {
+    openedOnLaunch = true; // a remounted home must not open the camera again
     setPrefs({ mode });
     if (mode === "raba" && !getPrefs().tutorialSeen) router.push({ pathname: "/tutorial", params: { next: "raba" } });
     else router.push({ pathname: "/live", params: { mode } });

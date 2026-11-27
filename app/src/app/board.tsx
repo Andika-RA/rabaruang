@@ -4,7 +4,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RabaTouchView } from "../../modules/raba-touch";
-import { BOARD_WORDS, fixCaption, hitTest, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardElement, type Point } from "../lib/board";
+import { BOARD_WORDS, findPhrase, fixCaption, hitTest, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardElement, type Point } from "../lib/board";
 import { checkOffline, startCaptions, stopCaptions, type Offline } from "../lib/captions";
 import { captionLog, EMPTY_LOG, type CaptionLine } from "../lib/captions-log";
 import { getPrefs, usePrefs } from "../lib/use-prefs";
@@ -29,9 +29,9 @@ export default function BoardScreen() {
 }
 
 // Speech the app starts by itself goes through TalkBack when it is on, so the
-// two voices never talk over each other.
+// two voices never talk over each other. null until Android has answered.
 function useScreenReader() {
-  const [on, setOn] = useState(false);
+  const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
     AccessibilityInfo.isScreenReaderEnabled().then(setOn);
     const sub = AccessibilityInfo.addEventListener("screenReaderChanged", setOn);
@@ -73,15 +73,19 @@ export function BoardView(props: {
 
   // Each new board is described once in Raba; Sorot stays quiet so its own
   // microphone does not caption the phone. A replaced board says so first.
+  // It waits until it is known whether TalkBack is on, or the first board
+  // would be spoken over TalkBack.
   const first = useRef(reading);
+  const described = useRef<Reading | null>(null);
   useEffect(() => {
+    if (screenReader === null || described.current === reading) return;
+    described.current = reading;
     if (mode !== "raba" || !getPrefs().autoSummary) return;
     const words = reading.board.found ? reading.board.summary : reading.board.hint;
     const text = reading === first.current ? words : `Papan berubah. ${words}`;
     if (screenReader) AccessibilityInfo.announceForAccessibility(text);
     else speak(text);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per board
-  }, [reading]);
+  }, [reading, screenReader, mode]);
 
   const { board } = reading;
   // A highlight from the previous board does not carry over to an updated one.
@@ -113,7 +117,7 @@ export function BoardView(props: {
                 view={view}
                 width={size.width}
                 height={size.height}
-                screenReader={screenReader}
+                screenReader={!!screenReader}
                 onActive={setActive}
                 onFocused={(element) => {
                   setActive(element);
@@ -279,6 +283,12 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
     }
   }
 
+  // Reaching the newest line again, by a fling or a slow drag, is back to live.
+  const atBottom = (e: { nativeEvent: { contentOffset: { y: number }; contentSize: { height: number }; layoutMeasurement: { height: number } } }) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 8) dispatch({ type: "back-to-live" });
+  };
+
   const s = styles();
   if (offline && offline.state !== "ready") {
     return (
@@ -313,10 +323,8 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
               if (log.pinned) scroller.current?.scrollToEnd({ animated: false });
             }}
             onScrollBeginDrag={() => dispatch({ type: "scroll-up" })}
-            onMomentumScrollEnd={(e) => {
-              const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-              if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 8) dispatch({ type: "back-to-live" });
-            }}
+            onScrollEndDrag={atBottom}
+            onMomentumScrollEnd={atBottom}
           >
             {log.lines.map((line, i) => (
               <Caption key={i} line={line} old={i < log.lines.length - 1 || !!log.interim} size={size} />
@@ -352,7 +360,7 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
 // underline and nothing is ringed.
 function Caption({ line, old, size }: { line: CaptionLine; old: boolean; size: { fontSize: number; lineHeight: number } }) {
   const color = old ? t.text4 : t.text1;
-  const at = line.phrase ? line.text.indexOf(line.phrase) : -1;
+  const at = line.phrase ? findPhrase(line.text, line.phrase) : -1;
   if (at < 0) return <Text style={[type.caption, size, { color }]}>{line.text}</Text>;
   const end = at + line.phrase!.length;
   const mark = line.vague

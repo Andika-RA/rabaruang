@@ -228,7 +228,7 @@ export default function Live() {
         // readable, and a view caught mid-move is not applied: it fails the
         // still-frame or the two-reading check below.
         seenAt = now;
-        if (watching === "lepas") show("dipantau");
+        if (watching === "lepas") show(waiting.current ? "menunggu" : "dipantau");
         inks = [...inks, frame.ink].slice(-LIMITS.inkFrames);
         moves = [...moves, moved(frame.places, placesAtRead)].slice(-LIMITS.inkFrames);
         const inkNow = settled(inks);
@@ -319,6 +319,7 @@ export default function Live() {
       const old = current.current;
       current.current = next;
       keepReading(next);
+      dismissed.current.clear(); // put-off boards were relative to the old one
       if (__DEV__) console.log("RabaRuang board:", next.board.summary);
       waiting.current = null;
       setReading(next);
