@@ -1,146 +1,174 @@
-import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Circle, Path, Rect, Text as SvgText } from "react-native-svg";
 import { models, useOpticalCharacterRecognizer } from "react-native-executorch";
-import { Button, colors } from "../components/ui";
 import { SAMPLE_GRAPH } from "../lib/board";
 import { checkOffline, downloadIndonesian, type Offline } from "../lib/captions";
 import { readPhoto } from "../lib/read-board";
-import { findIndonesianVoice, speak } from "../lib/sound";
+import { findIndonesianVoice } from "../lib/sound";
 import { setReading, setRecognizer } from "../lib/store";
+import { Button, Card } from "../ui/components";
+import { Icon, Logo } from "../ui/icons";
+import { font, t, type } from "../ui/theme";
 
 export default function Home() {
+  const insets = useSafeAreaInsets();
   // About 24 MB, downloaded once, then cached on the phone for offline use.
   const ocr = useOpticalCharacterRecognizer(models.ocr.PADDLE.PPOCRV6_SMALL.XNNPACK);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
   const [offline, setOffline] = useState<Offline | null>(null);
   const [voice, setVoice] = useState<boolean | null>(null);
+  const [note, setNote] = useState("");
+  const [open, setOpen] = useState(false);
 
   useEffect(() => setRecognizer(ocr.recognizeCharacters ?? null), [ocr.recognizeCharacters]);
 
-  const refreshOffline = useCallback(() => {
+  const refresh = useCallback(() => {
     checkOffline().then(setOffline);
     findIndonesianVoice().then(setVoice, () => setVoice(false));
   }, []);
-  useEffect(refreshOffline, [refreshOffline]);
-
-  async function read(from: "camera" | "library") {
-    const recognize = ocr.recognizeCharacters;
-    if (!recognize) return;
-    if (from === "camera") {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
-      if (!permission.granted) return setNote("Izin kamera ditolak.");
-    }
-    const options: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 0.9 };
-    const result = from === "camera" ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
-    const asset = result.canceled ? null : result.assets[0];
-    if (asset) await readAsset(asset);
-  }
-
-  async function readAsset(asset: { uri: string; width: number; height: number }) {
-    const recognize = ocr.recognizeCharacters;
-    if (!recognize) return;
-    setBusy(true);
-    setNote("");
-    speak("Membaca papan");
-    try {
-      const reading = await readPhoto({ uri: asset.uri, width: asset.width, height: asset.height }, recognize);
-      setReading(reading);
-      router.push("/board");
-    } catch (error) {
-      setNote(`Gagal membaca: ${String(error)}`);
-      speak("Gagal membaca papan. Coba foto lagi.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  useEffect(refresh, [refresh]);
 
   // Development only: a test photo opened by link, so a test run never opens
   // the tester's gallery (rabaruang://?photo=file:///…&width=899&height=1599).
   const test = useLocalSearchParams<{ photo?: string; width?: string; height?: string }>();
   const ready = ocr.isReady;
   useEffect(() => {
-    if (__DEV__ && ready && test.photo) void readAsset({ uri: test.photo, width: Number(test.width), height: Number(test.height) });
+    const recognize = ocr.recognizeCharacters;
+    if (!__DEV__ || !ready || !test.photo || !recognize) return;
+    readPhoto({ uri: test.photo, width: Number(test.width), height: Number(test.height) }, recognize).then((reading) => {
+      setReading(reading);
+      router.push("/board");
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link, when the reader is ready
   }, [ready, test.photo]);
 
-  function openSample() {
-    setReading({ board: SAMPLE_GRAPH, photo: null, texts: [], timings: [] });
-    router.push("/board");
-  }
-
-  const ocrStatus = ocr.error
-    ? `Model baca tulisan gagal dimuat: ${String(ocr.error)}`
-    : ocr.isReady
-      ? "Model baca tulisan siap. Bekerja tanpa internet."
-      : `Mengunduh model baca tulisan (24 MB)… ${Math.round(ocr.downloadProgress)}% (sekali saja, butuh internet)`;
+  const items = [
+    { ok: ocr.isReady, title: "Model baca tulisan", detail: ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : `Mengunduh ${Math.round(ocr.downloadProgress)}% · sekali saja, butuh internet` },
+    { ok: offline?.state === "ready", title: "Takarir offline (Sorot)", detail: offline === null ? "Memeriksa…" : offline.state === "ready" ? "Siap" : offline.state === "missing" ? "Bahasa Indonesia offline belum terpasang." : offline.reason, action: offline?.state === "missing" ? "download" : undefined },
+    { ok: voice === true, title: "Suara bahasa Indonesia", detail: voice === null ? "Memeriksa…" : voice ? "Siap" : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia." },
+  ] as const;
+  const done = items.filter((i) => i.ok).length;
+  const start = (mode: "raba" | "sorot") => router.push({ pathname: "/live", params: { mode } });
 
   return (
-    <ScrollView contentContainerStyle={styles.page}>
-      <Text style={styles.lead}>Arahkan kamera ke papan, lalu jelajahi dengan jari (Raba) atau ikuti takarir dosen (Sorot). Semua diproses di ponsel.</Text>
+    <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={[styles.page, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 24 }]}>
+      <View style={styles.header}>
+        <Logo size={38} />
+        <Text style={[type.title, { color: t.text1 }]} accessibilityRole="header" accessibilityLabel="RabaRuang">
+          Raba<Text style={{ color: t.primaryText }}>Ruang</Text>
+        </Text>
+      </View>
 
-      <View style={styles.card}>
-        <Text style={styles.heading}>1. Baca papan</Text>
-        <Text style={[styles.status, ocr.error && styles.bad]}>{ocrStatus}</Text>
-        {busy ? (
-          <View style={styles.row} accessible accessibilityLabel="Sedang membaca papan">
-            <ActivityIndicator size="large" />
-            <Text style={styles.status}>Membaca papan…</Text>
+      <View style={{ gap: 6, paddingHorizontal: 4 }}>
+        <Text style={[type.heading, { color: t.text1 }]} accessibilityRole="header">
+          Pilih cara belajar
+        </Text>
+        <Text style={[type.lead, { color: t.text3 }]}>Semua diproses di ponsel, tanpa internet.</Text>
+      </View>
+
+      {done < items.length ? (
+        <Card style={{ borderColor: t.warnRing, backgroundColor: t.warnBg, gap: 12 }}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles.bannerHead}>
+            <Icon name="download" color={t.warnText} />
+            <Text style={[type.label, { color: t.text1, flex: 1 }]}>{`Siapkan offline · ${done} dari ${items.length}`}</Text>
+            <Icon name="chevron" color={t.text3} />
+          </Pressable>
+          {open
+            ? items.map((item) => (
+                <View key={item.title} style={styles.setupRow}>
+                  <Icon name={item.ok ? "ready" : "warning"} color={item.ok ? t.pointText : t.warnText} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[type.label, { color: t.text1, fontSize: 15 }]}>{item.title}</Text>
+                    <Text style={[type.small, { color: t.text3 }]}>{item.detail}</Text>
+                    {"action" in item && item.action ? <Button type="secondary" label="Unduh bahasa Indonesia" icon="download" onPress={async () => setNote(await downloadIndonesian())} style={{ marginTop: 8 }} /> : null}
+                  </View>
+                </View>
+              ))
+            : null}
+          {open ? <Button type="ghost" label="Periksa lagi" onPress={refresh} /> : null}
+          {note ? <Text style={[type.small, { color: t.text2 }]}>{note}</Text> : null}
+        </Card>
+      ) : null}
+
+      <Card style={{ gap: 14, borderRadius: 20 }}>
+        <View style={{ gap: 4 }}>
+          <View style={styles.titleRow}>
+            <Text style={[type.display, { color: t.text1 }]}>Raba</Text>
+            <Text style={[type.kicker, { color: t.text3, fontSize: 11 }]}>Mode utama</Text>
           </View>
-        ) : (
-          <>
-            <Button label="Mulai sesi kamera (pantau papan)" onPress={() => router.push("/live")} disabled={!ocr.isReady} />
-            <Button label="Foto papan sekali" onPress={() => read("camera")} disabled={!ocr.isReady} quiet />
-            <Button label="Pilih foto dari galeri" onPress={() => read("library")} disabled={!ocr.isReady} quiet />
-          </>
-        )}
-        <Button label="Buka contoh grafik (bukan hasil baca)" onPress={openSample} quiet />
-        {note ? <Text style={[styles.status, styles.bad]}>{note}</Text> : null}
-      </View>
+          <Text style={[type.lead, { color: t.text2 }]}>Jelajahi grafik di papan dengan sentuhan, suara, dan getar.</Text>
+        </View>
+        <Preview />
+        <Button type="primary" label="Mulai Raba" trailing="arrow" disabled={!ocr.isReady} onPress={() => start("raba")} />
+      </Card>
 
-      <View style={styles.card}>
-        <Text style={styles.heading}>2. Takarir offline (Sorot)</Text>
-        <Text style={[styles.status, offline?.state !== "ready" && styles.bad]}>
-          {offline === null
-            ? "Memeriksa…"
-            : offline.state === "ready"
-              ? `Bahasa Indonesia offline terpasang (${offline.locale}). Takarir bisa jalan tanpa internet.`
-              : offline.state === "missing"
-                ? "Bahasa Indonesia offline belum terpasang. Takarir tidak akan dimulai sampai terpasang."
-                : offline.reason}
-        </Text>
-        {offline?.state === "missing" ? (
-          <Button label="Unduh bahasa Indonesia offline" onPress={async () => setNote(await downloadIndonesian())} />
-        ) : null}
-        <Button label="Periksa lagi" onPress={refreshOffline} quiet />
-      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Sorot. Takarir dan penanda di papan."
+        accessibilityState={{ disabled: !ocr.isReady }}
+        disabled={!ocr.isReady}
+        onPress={() => start("sorot")}
+        style={({ pressed }) => [styles.modeRow, pressed && { transform: [{ scale: 0.98 }] }, !ocr.isReady && { opacity: 0.5 }]}
+      >
+        <View style={styles.iconBox}>
+          <Icon name="sorot" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[type.label, { color: t.text1, fontSize: 17, fontWeight: "700" }]}>Sorot</Text>
+          <Text style={[type.small, { color: t.text3 }]}>Takarir + penanda di papan</Text>
+        </View>
+        <Icon name="arrow" color={t.text4} />
+      </Pressable>
 
-      <View style={styles.card}>
-        <Text style={styles.heading}>3. Suara bahasa Indonesia</Text>
-        <Text style={[styles.status, voice === false && styles.bad]}>
-          {voice === null
-            ? "Memeriksa…"
-            : voice
-              ? "Suara bahasa Indonesia terpasang."
-              : "Suara bahasa Indonesia belum terpasang, jadi ponsel membaca dengan suara bahasa Inggris. Pasang di Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia, lalu tekan Periksa lagi."}
-        </Text>
-        <Button label="Coba suara" onPress={() => speak("Titik B, harga sembilan. Ada 2 sumbu dan 1 kurva.")} quiet />
-      </View>
+      {done === items.length ? (
+        <View style={styles.ready}>
+          <Icon name="ready" size={18} color={t.pointText} />
+          <Text style={[type.chip, { color: t.text3 }]}>Siap dipakai offline</Text>
+        </View>
+      ) : null}
 
-      <Text style={styles.small}>Uji coba: hasil baca belum diverifikasi. Untuk menguji tanpa internet, nyalakan mode pesawat setelah model terunduh.</Text>
+      <Button
+        type="ghost"
+        label="Coba dengan contoh grafik"
+        onPress={() => {
+          setReading({ board: SAMPLE_GRAPH, photo: null, texts: [], timings: [] });
+          router.push("/board");
+        }}
+      />
     </ScrollView>
   );
 }
 
+// The Raba card previews the real canvas: blue curve, teal finger point, label B.
+function Preview() {
+  const curve = "M0 128 C70 124 105 34 150 34 S232 118 296 120";
+  return (
+    <View style={styles.preview} accessible={false} importantForAccessibility="no-hide-descendants">
+      <Svg width="100%" height="100%" viewBox="0 0 296 150" preserveAspectRatio="xMidYMid slice">
+        <Path d={curve} stroke={t.graphGlow} strokeWidth={12} strokeLinecap="round" fill="none" />
+        <Path d={curve} stroke={t.graphCurve} strokeWidth={4} strokeLinecap="round" fill="none" />
+        <Circle cx={104} cy={66} r={23} fill={t.point} fillOpacity={0.08} />
+        <Circle cx={104} cy={66} r={15.4} stroke={t.point} strokeOpacity={0.45} strokeWidth={1.5} fill="none" />
+        <Circle cx={104} cy={66} r={7} fill={t.point} stroke="#FFFFFF" strokeWidth={3} />
+        <Rect x={137} y={6} width={26} height={20} rx={6} fill={t.labelBg} stroke={t.labelRing} />
+        <SvgText x={150} y={20.5} fill={t.text1} fontSize={12} fontWeight="700" fontFamily={font.read} textAnchor="middle">
+          B
+        </SvgText>
+      </Svg>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  page: { padding: 16, gap: 16, backgroundColor: colors.page },
-  lead: { fontSize: 18, color: colors.ink, lineHeight: 26 },
-  card: { gap: 12, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: colors.line },
-  heading: { fontSize: 20, fontWeight: "700", color: colors.ink },
-  status: { fontSize: 16, color: colors.muted, lineHeight: 22 },
-  bad: { color: colors.danger },
-  row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56 },
-  small: { fontSize: 14, color: colors.muted, lineHeight: 20 },
+  page: { gap: 14, paddingHorizontal: 16 },
+  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, paddingBottom: 12 },
+  titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
+  bannerHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 28 },
+  setupRow: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
+  preview: { height: 150, borderRadius: 14, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
+  modeRow: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 76, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: t.line, backgroundColor: t.surface },
+  iconBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: t.fill, alignItems: "center", justifyContent: "center" },
+  ready: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
 });

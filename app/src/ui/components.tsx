@@ -1,7 +1,7 @@
 // Core components, matching the Figma "Design system" page. Sizes follow the
 // research: 52 dp buttons, 44 dp icon buttons with a 48 dp hit area.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Icon, type IconName } from "./icons";
 import { t, type } from "./theme";
@@ -65,7 +65,7 @@ export function IconButton(props: { icon: IconName; label: string; onPress: () =
 
 // One ping every 2 s while something runs; still when the system asks for less motion.
 function Pulse({ size = 10 }: { size?: number }) {
-  const ring = useRef(new Animated.Value(0)).current;
+  const [ring] = useState(() => new Animated.Value(0));
   const [still, setStill] = useState(true);
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then((reduce) => setStill(reduce));
@@ -203,7 +203,7 @@ export function CameraStatus(props: { tone: "active" | "hint" | "warn"; kicker: 
 
 // Indeterminate bar: reading reports no progress, so none is faked.
 function Busy() {
-  const x = useRef(new Animated.Value(0)).current;
+  const [x] = useState(() => new Animated.Value(0));
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const loop = Animated.loop(Animated.timing(x, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));

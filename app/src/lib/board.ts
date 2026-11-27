@@ -190,3 +190,30 @@ export function hitTest(view: View, x: number, y: number, tolerance: number): Bo
   }
   return null;
 }
+
+export type Spot = { key: string; label: string; x: number; y: number; w: number; h: number };
+const MIN_SPOT = 48; // dp, Android's minimum touch target
+const ROLE_SPOT = { axis: 0, curve: 1, link: 2 } as const;
+
+// What TalkBack can reach on the canvas, in swipe order: axes, then curves,
+// then labelled parts left to right. One stop per line, at its middle, so a
+// swipe never wades through repeats. Labels come last on purpose: later views
+// sit on top, so a finger on the peak finds "Titik B", not the curve under it.
+export function talkbackSpots(view: View): Spot[] {
+  const square = (key: string, label: string, x: number, y: number, w = 0, h = 0): Spot => {
+    const sw = Math.max(w, MIN_SPOT);
+    const sh = Math.max(h, MIN_SPOT);
+    return { key, label, x: x - sw / 2, y: y - sh / 2, w: sw, h: sh };
+  };
+  const lines = [...view.lines]
+    .sort((a, b) => ROLE_SPOT[a.source.role] - ROLE_SPOT[b.source.role])
+    .map((l) => {
+      // The middle point; for a two-point axis, halfway between its ends.
+      const i = (l.points.length - 1) / 2;
+      const a = l.points[Math.floor(i)] ?? { x: 0, y: 0 };
+      const b = l.points[Math.ceil(i)] ?? a;
+      return square(l.source.id, l.source.label, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    });
+  const marks = [...view.marks].sort((a, b) => a.x - b.x).map((m) => square(m.source.id, m.source.spoken, m.x, m.y, m.w, m.h));
+  return [...lines, ...marks];
+}

@@ -1,182 +1,179 @@
 import { router } from "expo-router";
 import { useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BoardCanvas } from "../components/BoardCanvas";
-import { Button, colors } from "../components/ui";
-import { BOARD_WORDS, fixCaption, hitTest, isLine, matchSentence, project, spokenOf, type BoardElement } from "../lib/board";
+import { BOARD_WORDS, fixCaption, hitTest, isLine, matchSentence, project, spokenOf, talkbackSpots, type BoardElement, type Point } from "../lib/board";
 import { checkOffline, startCaptions, stopCaptions, type Offline } from "../lib/captions";
-import { buzz, say, speak, playTone, restTone, stopTone } from "../lib/sound";
 import type { Reading } from "../lib/read-board";
+import { buzz, playTone, restTone, say, speak, stopTone } from "../lib/sound";
 import { getReading } from "../lib/store";
-import { SURE } from "../lib/vision/scene";
+import { BoardPhoto } from "../ui/BoardPhoto";
+import { Button, Chip, ReadoutCard, TopBar } from "../ui/components";
+import { Icon } from "../ui/icons";
+import { RabaCanvas } from "../ui/RabaCanvas";
+import { t, type } from "../ui/theme";
 
 const FINGER = 24; // px either side of a line, about a fingertip
-export type Mode = "raba" | "sorot" | "hasil";
+export type Mode = "raba" | "sorot";
 
-// A board from one photo, the gallery or the sample. The live session shows the
-// same BoardView under its camera instead.
+// A board from the built-in sample (no camera). The live session shows the
+// same BoardView with the camera watching behind it.
 export default function BoardScreen() {
   const reading = getReading();
-  if (!reading) return <Text style={styles.text}>Belum ada papan. Kembali dan foto papan dulu.</Text>;
-  return (
-    <BoardView
-      reading={reading}
-      footer={
-        reading.photo ? (
-          <>
-            <Text style={styles.small}>Papan tidak dipantau. Papan ini tetap bisa dijelajahi.</Text>
-            <Button label="Mulai kamera (pantau papan)" onPress={() => router.replace("/live")} quiet />
-          </>
-        ) : null
-      }
-    />
-  );
+  if (!reading) return null;
+  return <BoardView reading={reading} mode="raba" chip={<Chip kind="off" label={reading.photo ? "Tidak dipantau" : "Contoh"} />} />;
 }
 
-export function BoardView(props: {
-  reading: Reading;
-  footer?: ReactNode; // shown under the Raba controls
-  onMode?: (mode: Mode) => void;
-  onTouching?: (touching: boolean) => void;
-}) {
-  const { reading, footer, onMode, onTouching } = props;
-  const window = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const [mode, setMode] = useState<Mode>("raba");
-  const [active, setActive] = useState<BoardElement | null>(null);
-  const [showInk, setShowInk] = useState(true);
-  const [screenReader, setScreenReader] = useState(false);
+// Speech the app starts by itself goes through TalkBack when it is on, so the
+// two voices never talk over each other.
+function useScreenReader() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isScreenReaderEnabled().then(setOn);
+    const sub = AccessibilityInfo.addEventListener("screenReaderChanged", setOn);
+    return () => sub.remove();
+  }, []);
+  return on;
+}
 
+export function BoardView(props: { reading: Reading; mode: Mode; chip?: ReactNode; notice?: ReactNode; onTouching?: (touching: boolean) => void }) {
+  const { reading, mode, chip, notice, onTouching } = props;
+  const insets = useSafeAreaInsets();
+  const screenReader = useScreenReader();
+  const [active, setActive] = useState<BoardElement | null>(null);
+  const [finger, setFinger] = useState<Point | null>(null);
   const [area, setArea] = useState<{ width: number; height: number } | null>(null);
 
-  // Raba and Sorot fit the photo into the space the controls leave, so every
-  // button stays on screen on any phone; touch there must not scroll. Hasil
-  // scrolls, so the photo takes the full width there.
-  const aspect = reading?.photo ? reading.photo.height / reading.photo.width : 0.75;
-  const fit = (w: number, h: number) => (w * aspect <= h ? { width: w, height: w * aspect } : { width: h / aspect, height: h });
-  const size = mode === "hasil" ? fit(window.width, window.height * 0.55) : area ? fit(area.width, area.height) : null;
-  const width = size?.width ?? 0;
-  const height = size?.height ?? 0;
-  const view = useMemo(() => (width ? project(reading.board, width, height) : null), [reading, width, height]);
+  // The board keeps the photo's shape (the sample is 4:3) and fits the space
+  // the other parts leave, so every control stays on screen.
+  const aspect = reading.photo ? reading.photo.height / reading.photo.width : 0.75;
+  const size = area ? (area.width * aspect <= area.height ? { width: area.width, height: area.width * aspect } : { width: area.height / aspect, height: area.height }) : null;
+  const view = useMemo(() => (size ? project(reading.board, size.width, size.height) : null), [reading, size?.width, size?.height]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Captions and tone stop only when the screen closes, not when the board
-  // updates mid-lecture.
-  useEffect(() => {
-    AccessibilityInfo.isScreenReaderEnabled().then(setScreenReader);
-    const sub = AccessibilityInfo.addEventListener("screenReaderChanged", setScreenReader);
-    return () => {
-      sub.remove();
+  useEffect(
+    () => () => {
       restTone();
       stopCaptions();
-    };
-  }, []);
-  // Speaks each new board once, but not in Sorot: the microphone would caption it.
-  // A board that replaces another says so first.
-  const modeNow = useRef<Mode>("raba"); // kept in step by the tab buttons
+    },
+    [],
+  );
+
+  // Each new board is described once in Raba; Sorot stays quiet so its own
+  // microphone does not caption the phone. A replaced board says so first.
   const first = useRef(reading);
   useEffect(() => {
+    if (mode !== "raba") return;
     const words = reading.board.found ? reading.board.summary : reading.board.hint;
-    if (modeNow.current !== "sorot") speak(reading === first.current ? words : `Papan berubah. ${words}`);
+    const text = reading === first.current ? words : `Papan berubah. ${words}`;
+    if (screenReader) AccessibilityInfo.announceForAccessibility(text);
+    else speak(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per board
   }, [reading]);
 
   const { board } = reading;
   // A highlight from the previous board does not carry over to an updated one.
   const shown = active && [...board.lines, ...board.marks].includes(active) ? active : null;
+  const unsure = board.marks.filter((m) => m.uncertain).length;
+  const named = board.marks.filter((m) => m.kind === "point").length;
 
-  const canvas = view ? (
-    <View style={{ width, height, alignSelf: "center" }}>
-      <BoardCanvas photoUri={reading.photo?.uri ?? null} view={view} width={width} height={height} active={shown} showInk={showInk} />
-      {mode === "raba" ? (
-        <RabaLayer view={view} width={width} height={height} screenReader={screenReader} onActive={setActive} onTouching={onTouching} />
-      ) : null}
-    </View>
-  ) : null;
-  const inkSwitch = (
-    <View style={styles.row}>
-      <Switch value={showInk} onValueChange={setShowInk} accessibilityLabel="Tampilkan hasil baca di foto" />
-      <Text style={styles.small}>Tampilkan hasil baca (untuk penguji yang melihat)</Text>
-    </View>
-  );
+  const summary = () => {
+    const text = board.found ? board.summary : board.hint;
+    if (screenReader) AccessibilityInfo.announceForAccessibility(text);
+    else speak(text);
+  };
 
   return (
-    <View style={[styles.page, { paddingBottom: insets.bottom + 12 }]}>
-      <View style={styles.tabs} accessibilityRole="tablist">
-        {(["raba", "sorot", "hasil"] as const).map((m) => (
-          <Button key={m} label={m === "raba" ? "Raba" : m === "sorot" ? "Sorot" : "Hasil"} onPress={() => { setMode(m); modeNow.current = m; onMode?.(m); setActive(null); stopTone(); }} quiet={mode !== m} />
-        ))}
+    <View style={[styles.page, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
+      <TopBar
+        title={mode === "raba" ? board.title || "Papan" : "Sorot"}
+        subtitle={mode === "raba" ? (unsure ? `${unsure} tulisan kurang jelas` : named ? `${named} titik berlabel` : undefined) : "Takarir offline"}
+        chip={chip}
+        onBack={() => router.back()}
+      />
+      {notice}
+      <View style={styles.area} onLayout={(e) => setArea({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
+        {view && size ? (
+          mode === "raba" ? (
+            <View style={[styles.canvas, size]}>
+              <RabaCanvas view={view} width={size.width} height={size.height} finger={finger} />
+              <RabaLayer
+                view={view}
+                width={size.width}
+                height={size.height}
+                screenReader={screenReader}
+                onActive={setActive}
+                onFinger={setFinger}
+                onTouching={onTouching}
+              />
+            </View>
+          ) : reading.photo ? (
+            <BoardPhoto uri={reading.photo.uri} view={view} width={size.width} height={size.height} ring={shown} />
+          ) : (
+            <View style={[styles.canvas, size]} importantForAccessibility="no-hide-descendants">
+              <RabaCanvas view={view} width={size.width} height={size.height} ring={shown} />
+            </View>
+          )
+        ) : null}
       </View>
 
-      {mode === "hasil" ? (
-        <ScrollView contentContainerStyle={styles.scroll}>
-          {canvas}
-          {inkSwitch}
-          <View style={styles.block}>
-            <Text style={styles.heading}>{board.title}</Text>
-            <Text style={styles.text}>{board.found ? board.summary : board.hint}</Text>
-            {board.uncertain ? <Text style={[styles.text, styles.bad]}>{board.uncertain}</Text> : null}
-            <Text style={styles.heading}>Waktu (di ponsel ini)</Text>
-            {reading.timings.length === 0 ? <Text style={styles.small}>Contoh bawaan, tidak dibaca dari foto.</Text> : null}
-            {reading.timings.map((t) => (
-              <Text key={t.step} style={styles.text}>{`${t.step}: ${(t.ms / 1000).toFixed(2)} dtk`}</Text>
-            ))}
-            {reading.timings.length ? (
-              <Text style={[styles.text, styles.bold]}>{`Total: ${(reading.timings.reduce((s, t) => s + t.ms, 0) / 1000).toFixed(2)} dtk`}</Text>
-            ) : null}
-            <Text style={styles.heading}>{`Tulisan terbaca (${reading.texts.length})`}</Text>
-            {reading.texts.map((t, i) => (
-              <Text key={i} style={[styles.text, t.confidence < SURE && styles.bad]}>{`"${t.text}"  ${(t.confidence * 100).toFixed(0)}%`}</Text>
-            ))}
-            <Text style={styles.heading}>Garis dan bagian</Text>
-            {board.lines.map((l) => (
-              <Text key={l.id} style={styles.text}>{`${l.label} (${l.points.length} titik)`}</Text>
-            ))}
-            {board.marks.map((m) => (
-              <Text key={m.id} style={styles.text}>{m.kind === "text" ? `Tulisan: ${m.spoken}` : m.spoken}</Text>
-            ))}
-          </View>
-        </ScrollView>
+      {mode === "raba" ? (
+        <View style={styles.bottom}>
+          <Readout element={shown} />
+          {screenReader ? <Text style={[type.small, { color: t.text3 }]}>TalkBack aktif: label dibacakan TalkBack. Nada belum berbunyi saat TalkBack aktif.</Text> : null}
+          <Button type="primary" label="Ringkasan" icon="summary" onPress={summary} />
+        </View>
       ) : (
-        <>
-          <View style={styles.area} onLayout={(e) => setArea({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
-            {canvas}
-          </View>
-          {inkSwitch}
-          {mode === "raba" ? (
-            <View style={styles.block}>
-              <Text style={styles.now}>{shown ? spokenOf(shown) : "Sentuh dan geser jari di gambar."}</Text>
-              <Button label="Dengarkan ringkasan" onPress={() => speak(board.found ? board.summary : board.hint)} quiet />
-              {footer}
-              {screenReader ? (
-                <Text style={styles.small}>TalkBack aktif: label dibacakan TalkBack. Nada mengikuti garis belum tersedia saat TalkBack aktif.</Text>
-              ) : null}
-            </View>
-          ) : (
-            <SorotPanel reading={reading} onActive={setActive} />
-          )}
-        </>
+        <SorotPanel reading={reading} onActive={setActive} />
       )}
     </View>
   );
 }
 
+// What is under the finger, as the app says it.
+function Readout({ element }: { element: BoardElement | null }) {
+  if (!element) return <ReadoutCard kicker="Di bawah jari" value="Sentuh dan geser jari di gambar." />;
+  if (!isLine(element) && element.uncertain) {
+    return <ReadoutCard tone="warn" icon="warning" kicker="Kurang yakin" value="Tulisan tidak terbaca" detail="Tulisan di bagian ini tidak terbaca dengan yakin." />;
+  }
+  const line = isLine(element);
+  return (
+    <ReadoutCard
+      kicker="Di bawah jari"
+      value={spokenOf(element)}
+      detail={
+        line && element.role !== "axis" ? (
+          <View style={styles.cues}>
+            <Icon name="tone" size={16} color={t.text3} />
+            <Text style={[type.small, { color: t.text2 }]}>Nada mengikuti tinggi</Text>
+            <Icon name="vibrate" size={16} color={t.text3} />
+            <Text style={[type.small, { color: t.text2 }]}>Getar</Text>
+          </View>
+        ) : undefined
+      }
+    />
+  );
+}
+
 // Touch surface for Raba. Without a screen reader, the finger drives tone and
 // speech. With TalkBack on, touches become exploration, so every part of the
-// board is exposed as its own accessible element instead.
+// board is exposed as its own accessible element instead (labels last, see
+// talkbackSpots).
 function RabaLayer(props: {
   view: NonNullable<ReturnType<typeof project>>;
   width: number;
   height: number;
   screenReader: boolean;
   onActive: (element: BoardElement | null) => void;
+  onFinger: (point: Point | null) => void;
   onTouching?: (touching: boolean) => void;
 }) {
-  const { view, width, height, screenReader, onActive, onTouching } = props;
+  const { view, width, height, screenReader, onActive, onFinger, onTouching } = props;
   const current = useRef<BoardElement | null>(null);
   const lineTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   function explore(x: number, y: number) {
+    onFinger({ x, y });
     const element = hitTest(view, x, y, FINGER);
     if (element && isLine(element)) {
       playTone(element.role, 1 - y / height, x / width);
@@ -199,6 +196,7 @@ function RabaLayer(props: {
 
   function leave() {
     onTouching?.(false);
+    onFinger(null);
     restTone();
     clearTimeout(lineTimer.current);
     current.current = null;
@@ -206,18 +204,16 @@ function RabaLayer(props: {
   }
 
   if (screenReader) {
-    const spots = [
-      ...view.marks.map((m) => ({ key: m.source.id, label: m.source.spoken, x: m.x - m.w / 2, y: m.y - m.h / 2, w: Math.max(m.w, 44), h: Math.max(m.h, 44) })),
-      ...view.lines.flatMap((l) =>
-        l.points
-          .filter((_, i) => i % Math.max(1, Math.floor(l.points.length / 8)) === 0)
-          .map((p, i) => ({ key: `${l.source.id}-${i}`, label: l.source.label, x: p.x - 22, y: p.y - 22, w: 44, h: 44 })),
-      ),
-    ];
     return (
       <View style={[StyleSheet.absoluteFill, { width, height }]}>
-        {spots.map((s) => (
-          <View key={s.key} accessible accessibilityLabel={s.label} style={{ position: "absolute", left: s.x, top: s.y, width: s.w, height: s.h }} />
+        {talkbackSpots(view).map((s) => (
+          <View
+            key={s.key}
+            accessible
+            accessibilityLabel={s.label}
+            onAccessibilityTap={() => onActive([...view.lines.map((l) => l.source), ...view.marks.map((m) => m.source)].find((e) => e.id === s.key) ?? null)}
+            style={{ position: "absolute", left: s.x, top: s.y, width: s.w, height: s.h }}
+          />
         ))}
       </View>
     );
@@ -241,13 +237,15 @@ function RabaLayer(props: {
   );
 }
 
+type Line = { text: string; phrase?: string; vague?: boolean };
+
 function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement | null) => void }) {
   const { reading } = props;
   const [offline, setOffline] = useState<Offline | null>(null);
   const [listening, setListening] = useState(false);
-  const [lines, setLines] = useState<string[]>([]);
+  const [lines, setLines] = useState<Line[]>([]);
   const [interim, setInterim] = useState("");
-  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
 
   useEffect(() => {
     checkOffline().then(setOffline);
@@ -258,71 +256,89 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
     if (!event.isFinal) return setInterim(text);
     setInterim("");
     if (!text) return;
-    setLines((previous) => [...previous.slice(-3), text]);
     const match = matchSentence(reading.board, text);
-    if (match.how === "named") {
-      props.onActive(match.element);
-      setNote(`Ditandai: ${spokenOf(match.element)}`);
-    } else if (match.how === "pointing") {
-      props.onActive(null);
-      setNote("Dosen menunjuk sesuatu, tapi kata-katanya tidak menyebut bagian mana. Tidak ditandai.");
-    }
+    // Low confidence means no highlight: a vague "ini" never guesses a part.
+    if (match.how === "named") props.onActive(match.element);
+    if (match.how === "pointing") props.onActive(null);
+    setLines((previous) => [...previous.slice(-2), { text, phrase: match.phrase, vague: match.how === "pointing" }]);
   });
   useSpeechRecognitionEvent("end", () => setListening(false));
-  useSpeechRecognitionEvent("error", (event) => setNote(`Takarir berhenti: ${event.error} ${event.message}`));
+  useSpeechRecognitionEvent("error", (event) => setError(`${event.error} ${event.message}`.trim()));
 
   async function toggle() {
-    if (listening) {
-      stopCaptions();
-      return;
-    }
+    if (listening) return stopCaptions();
     if (offline?.state !== "ready") return;
     const hints = [...BOARD_WORDS, ...[...reading.board.marks, ...reading.board.lines].flatMap((e) => [e.label, ...e.keywords])];
     try {
       await startCaptions(offline.locale, [...new Set(hints)]);
       setListening(true);
-      setNote("");
-    } catch (error) {
-      setNote(String(error));
+      setError("");
+    } catch (e) {
+      setError(String(e));
     }
   }
 
-  return (
-    <View style={styles.block}>
-      {offline?.state === "ready" ? (
-        <Button label={listening ? "Berhenti" : "Mulai takarir (offline)"} onPress={toggle} />
-      ) : (
-        <Text style={[styles.text, styles.bad]}>
-          {offline === null ? "Memeriksa…" : offline.state === "missing" ? "Bahasa Indonesia offline belum terpasang. Pasang dari layar awal." : offline.reason}
-        </Text>
-      )}
-      <View style={styles.captions} accessibilityLiveRegion="polite">
-        {lines.map((line, i) => (
-          <Text key={i} style={styles.caption}>{line}</Text>
-        ))}
-        {interim ? <Text style={[styles.caption, styles.interim]}>{interim}</Text> : null}
-        {!lines.length && !interim ? <Text style={styles.small}>Takarir muncul di sini.</Text> : null}
+  if (offline && offline.state !== "ready") {
+    return (
+      <View style={styles.bottom}>
+        <ReadoutCard
+          tone="warn"
+          icon="download"
+          kicker={offline.state === "missing" ? "Perlu satu unduhan" : "Tidak didukung"}
+          value={offline.state === "missing" ? "Bahasa Indonesia offline belum terpasang" : "Takarir offline tidak tersedia"}
+          detail={offline.state === "missing" ? "Pasang dari layar awal: Siapkan offline." : offline.reason}
+        />
       </View>
-      {note ? <Text style={styles.text}>{note}</Text> : null}
+    );
+  }
+
+  return (
+    <View style={styles.bottom}>
+      {error ? (
+        <ReadoutCard tone="danger" icon="warning" kicker="Takarir berhenti" value="Mikrofon berhenti" detail={error} />
+      ) : (
+        <View style={styles.captions} accessibilityLiveRegion="polite">
+          {lines.map((line, i) => (
+            <Caption key={i} line={line} old={i < lines.length - 1 || !!interim} />
+          ))}
+          {interim ? <Text style={[type.caption, { color: t.text3 }]}>{interim}</Text> : null}
+          {!lines.length && !interim ? <Text style={[type.lead, { color: t.text3 }]}>{listening ? "Mendengarkan…" : "Takarir muncul di sini."}</Text> : null}
+        </View>
+      )}
+      {listening ? (
+        <Button type="danger" label="Berhenti mendengar" icon="stop" onPress={toggle} />
+      ) : (
+        <Button type="primary" label={error ? "Mulai lagi" : "Mulai takarir"} icon="mic" disabled={offline?.state !== "ready"} onPress={toggle} />
+      )}
     </View>
   );
 }
 
+// One caption line. The words that named a part are bold and underlined in
+// teal, the same colour as the ring on the board; vague words get a plain grey
+// underline and nothing is ringed.
+function Caption({ line, old }: { line: Line; old: boolean }) {
+  const color = old ? t.text4 : t.text1;
+  const at = line.phrase ? line.text.indexOf(line.phrase) : -1;
+  if (at < 0) return <Text style={[type.caption, { color }]}>{line.text}</Text>;
+  const end = at + line.phrase!.length;
+  const mark = line.vague
+    ? { textDecorationLine: "underline" as const, textDecorationColor: t.text3 }
+    : { color: old ? t.text3 : t.pointText, fontWeight: "700" as const, textDecorationLine: "underline" as const };
+  return (
+    <Text style={[type.caption, { color }]}>
+      {line.text.slice(0, at)}
+      <Text style={mark}>{line.text.slice(at, end)}</Text>
+      {line.text.slice(end)}
+    </Text>
+  );
+}
+
 const styles = StyleSheet.create({
-  page: { flex: 1, gap: 12, paddingBottom: 16, backgroundColor: colors.page },
-  scroll: { gap: 12, paddingBottom: 32 },
-  area: { flex: 1, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  tabs: { flexDirection: "row", gap: 8, padding: 12, paddingBottom: 0 },
-  row: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16 },
-  block: { gap: 10, paddingHorizontal: 16 },
-  heading: { fontSize: 20, fontWeight: "700", color: colors.ink, marginTop: 8 },
-  text: { fontSize: 16, color: colors.ink, lineHeight: 22 },
-  bold: { fontWeight: "700" },
-  bad: { color: colors.danger },
-  small: { fontSize: 14, color: colors.muted, lineHeight: 20, flexShrink: 1 },
-  now: { fontSize: 22, fontWeight: "700", color: colors.ink, minHeight: 32 },
-  // Newest caption stays at the bottom; older lines slide out of the top.
-  captions: { minHeight: 140, maxHeight: 200, overflow: "hidden", justifyContent: "flex-end", padding: 12, borderRadius: 12, backgroundColor: "#0f172a", gap: 6 },
-  caption: { fontSize: 22, lineHeight: 30, color: "#ffffff", fontWeight: "600" },
-  interim: { color: "#94a3b8" },
+  page: { flex: 1, backgroundColor: t.bg },
+  area: { flex: 1, alignItems: "center", justifyContent: "center", marginHorizontal: 16 },
+  canvas: { borderRadius: 16, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
+  bottom: { gap: 12, paddingHorizontal: 16, paddingTop: 12 },
+  cues: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
+  captions: { minHeight: 140, justifyContent: "flex-end", paddingHorizontal: 18, paddingVertical: 14, borderRadius: 16, backgroundColor: t.recess, borderWidth: 1, borderColor: t.line, gap: 2 },
 });
