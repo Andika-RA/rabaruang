@@ -58,11 +58,13 @@ export default function Home() {
     if (mode === "raba" && !getPrefs().tutorialSeen) router.push({ pathname: "/tutorial", params: { next: "raba" } });
     else router.push({ pathname: "/live", params: { mode } });
   };
+  // Only the first time the model is ready after launch: a home remounted later
+  // (a theme change remounts every screen) must not open the camera.
   useEffect(() => {
-    const mode = getPrefs().mode;
-    if (!ready || openedOnLaunch || !mode) return;
+    if (!ready || openedOnLaunch) return;
     openedOnLaunch = true;
-    router.push({ pathname: "/live", params: { mode } });
+    const mode = getPrefs().mode;
+    if (mode) router.push({ pathname: "/live", params: { mode } });
   }, [ready]);
 
   return (

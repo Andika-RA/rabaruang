@@ -240,6 +240,7 @@ function Busy() {
     let cancelled = false;
     AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
       if (cancelled || reduce) return;
+      x.setValue(0); // slide in from the left, not from the still position
       loop = Animated.loop(Animated.timing(x, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));
       loop.start();
     });
