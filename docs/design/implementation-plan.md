@@ -23,6 +23,18 @@ Both reviewers: the architecture is right, the sequencing is wrong for a 30 Nov 
 5. A5: Sorot P1/05 + P2/07. `matchSentence` also returns the matched phrase so the caption underlines it; vague words get a plain grey underline. Interim text is grey, not italic.
 6. A6: release APK; Praffi checks the 5 video beats offline on the A55.
 
+**Round 2 (Claude Opus 7.5/10, Gemini 8/10) — applied to Phase A:**
+
+- Cut: "Ambil sekarang", "Foto ulang", ◀ ▶ stepping, and the `/dev` route. The video beats use none of them, and a button that does not work would make the video dishonest. Only "Ringkasan" stays in Raba.
+- `?mode=` sets both `live.tsx`'s `mode` ref and `BoardView`'s mode, so Sorot never speaks aiming hints or summaries into its own microphone.
+- Automatic speech (board summary, "Papan berubah") is skipped while TalkBack is on. Aiming hints still speak. A tapped "Ringkasan" uses `announceForAccessibility`. `sound.ts` itself does not change.
+- The camera keeps the same parent in the tree. Moving it behind the UI is a style change only, so it never remounts.
+- TalkBack spots: one spot per line, marks rendered last so B sits on top of the curve near the peak. That order is on purpose.
+- `RabaLayer` passes the finger's x/y to the canvas for the teal point. Sorot swaps the yellow highlight and the `showInk` boxes for the teal ring + letter tag, and the ink switch goes.
+- Offline setup (speech pack download, voice check) stays reachable from home.
+- Tests: `matchSentence` returns the matched phrase; the `uncertain` flag is set without changing `boardShape`. Run `tsc` and `bun test` before the APK.
+- Rollback: tag `v0.1-prototype` on the commit before Phase A. Check fonts and the hidden camera on the A55 with the first build, not at the end. Record with a still board (auto-apply is still on), and test the staged drawings for beats 3 and 5 on the A55 first.
+
 **Phase B — right after the video:** Task 6 native canvas (no `accessibility*` props on the native view, `invalidateRoot()` on node changes, A55-only verification), the explicit "Muat papan baru" flow (remember dismissed board shapes, keep auto-apply in Sorot, `forget()` dropped photos), setup checklist, permission explainer, settings + light theme + prefs, tutorial, remaining P2 states, caption scroll-back, the `useBoardSession` move, and the 200% pass. Tasks 1–9 below stay the reference for Phase B.
 
 ## Global Constraints

@@ -23,6 +23,8 @@ export type BoardMark = {
   w: number;
   h: number;
   keywords: string[];
+  // The text model was not sure of this writing; it is spoken as unreadable.
+  uncertain?: boolean;
 };
 
 // A word read on the board that belongs to a part (an axis name, the writing
@@ -107,27 +109,38 @@ export const fixCaption = (text: string) =>
 const normalize = (text: string) =>
   ` ${text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim()} `;
 
+// phrase: the words in the sentence that named the part (or pointed), as heard,
+// so the caption can mark exactly those words.
 export type Match =
-  | { element: BoardElement; how: "named" }
-  | { element: null; how: "pointing" | "none" };
+  | { element: BoardElement; how: "named"; phrase: string }
+  | { element: null; how: "pointing"; phrase: string }
+  | { element: null; how: "none"; phrase?: undefined };
+
+// The words of `name` as they appear in `sentence`, keeping the speaker's case.
+// Whole words only: "ini" must not be found inside "lainnya".
+const heard = (sentence: string, name: string) => {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return sentence.match(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu"))?.[0] ?? name;
+};
 
 // Picks the part of the board a sentence is about. "pointing" means the lecturer
 // said something like "ini" with no name, so the words alone cannot say where.
 export function matchSentence(board: Board, sentence: string): Match {
   const text = normalize(sentence);
-  let best: BoardElement | null = null;
+  let best: { element: BoardElement; name: string } | null = null;
   let bestScore = 0;
   for (const element of [...board.marks, ...board.lines]) {
-    const names = [...element.keywords, element.label].filter((name) => name.trim().length > 1);
-    const score = names.reduce((sum, name) => sum + (text.includes(normalize(name)) ? name.length : 0), 0);
+    const names = [...element.keywords, element.label].filter((name) => name.trim().length > 1 && text.includes(normalize(name)));
+    const score = names.reduce((sum, name) => sum + name.length, 0);
     if (score > bestScore) {
-      best = element;
+      const longest = names.reduce((a, b) => (b.length > a.length ? b : a));
+      best = { element, name: longest };
       bestScore = score;
     }
   }
-  if (best) return { element: best, how: "named" };
-  const pointing = POINTING_WORDS.some((word) => text.includes(` ${word} `));
-  return { element: null, how: pointing ? "pointing" : "none" };
+  if (best) return { element: best.element, how: "named", phrase: heard(sentence, best.name) };
+  const pointing = POINTING_WORDS.find((word) => text.includes(` ${word} `));
+  return pointing ? { element: null, how: "pointing", phrase: heard(sentence, pointing) } : { element: null, how: "none" };
 }
 
 export type ProjectedLine = { source: BoardLine; points: Point[] };

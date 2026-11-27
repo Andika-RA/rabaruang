@@ -1,12 +1,12 @@
 {
   "expo": {
-    "name": "RabaRuang Uji",
+    "name": "RabaRuang",
     "slug": "rabaruang-uji",
     "scheme": "rabaruang",
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true
     },
@@ -22,8 +22,20 @@
     },
     "plugins": [
       "expo-router",
-      ["expo-camera", { "cameraPermission": "RabaRuang memakai kamera untuk membaca papan. Gambar diproses di ponsel dan tidak disimpan." }],
-      ["expo-build-properties", { "android": { "minSdkVersion": 26 } }],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "RabaRuang memakai kamera untuk membaca papan. Gambar diproses di ponsel dan tidak disimpan."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
+        }
+      ],
       [
         "expo-image-picker",
         {
@@ -36,7 +48,10 @@
         {
           "microphonePermission": "RabaRuang mendengarkan dosen untuk takarir. Suara diproses di ponsel.",
           "speechRecognitionPermission": "RabaRuang membuat takarir di ponsel.",
-          "androidSpeechServicePackages": ["com.google.android.as", "com.google.android.googlequicksearchbox"]
+          "androidSpeechServicePackages": [
+            "com.google.android.as",
+            "com.google.android.googlequicksearchbox"
+          ]
         }
       ],
       [
@@ -46,6 +61,45 @@
           "androidPermissions": [],
           "androidForegroundService": false,
           "enableFFmpeg": false
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Plus Jakarta Sans",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/plus-jakarta-sans/500Medium/PlusJakartaSans_500Medium.ttf",
+                    "weight": 500
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/plus-jakarta-sans/600SemiBold/PlusJakartaSans_600SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/plus-jakarta-sans/700Bold/PlusJakartaSans_700Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Atkinson Hyperlegible Next",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/atkinson-hyperlegible-next/500Medium/AtkinsonHyperlegibleNext_500Medium.ttf",
+                    "weight": 500
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/atkinson-hyperlegible-next/700Bold/AtkinsonHyperlegibleNext_700Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     ]

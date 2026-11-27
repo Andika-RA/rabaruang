@@ -22,7 +22,7 @@ test("a sentence naming a part anchors to that part", () => {
 });
 
 test("bare pointing is reported as pointing, never as a confident match", () => {
-  expect(matchSentence(SAMPLE_GRAPH, "Perhatikan bagian ini ya.")).toEqual({ element: null, how: "pointing" });
+  expect(matchSentence(SAMPLE_GRAPH, "Perhatikan bagian ini ya.")).toEqual({ element: null, how: "pointing", phrase: "ini" });
 });
 
 test("unrelated talk matches nothing", () => {
@@ -43,4 +43,19 @@ test("the same board read with different text keeps its shape; a new curve chang
   const curve = SAMPLE_GRAPH.lines.find((l) => l.role === "curve")!;
   const more = { ...SAMPLE_GRAPH, lines: [...SAMPLE_GRAPH.lines, { ...curve, id: "k2" }] };
   expect(boardShape(more)).not.toBe(boardShape(SAMPLE_GRAPH));
+});
+
+test("a match says which words named the part, as heard, so the caption can mark them", () => {
+  expect(matchSentence(SAMPLE_GRAPH, "lalu naik sampai titik B").phrase).toBe("titik B");
+  expect(matchSentence(SAMPLE_GRAPH, "Lihat Sumbu Y di kiri").phrase).toBe("Sumbu Y");
+  expect(matchSentence(SAMPLE_GRAPH, "Tugas dikumpulkan minggu depan.").phrase).toBeUndefined();
+});
+
+test("an unsure label does not change the board's shape, so re-reads do not loop", () => {
+  const unsure = { id: "u", label: "h4rg?", spoken: "Tulisan tidak terbaca", kind: "text" as const, x: 0, y: 0, w: 1, h: 1, keywords: [], uncertain: true };
+  expect(boardShape({ ...SAMPLE_GRAPH, marks: [...SAMPLE_GRAPH.marks, unsure] })).toBe(boardShape(SAMPLE_GRAPH));
+});
+
+test("a pointing word is found as a whole word only", () => {
+  expect(matchSentence(SAMPLE_GRAPH, "yang lainnya nanti, perhatikan ini").phrase).toBe("ini");
 });
