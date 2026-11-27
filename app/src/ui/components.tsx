@@ -41,7 +41,7 @@ export function Button(props: {
       ]}
     >
       {props.icon ? <Icon name={props.icon} color={c.text} /> : null}
-      <Text style={[type.label, { color: c.text }]} numberOfLines={1}>
+      <Text style={[type.label, { color: c.text, textAlign: "center", flexShrink: 1 }]} numberOfLines={2}>
         {props.label}
       </Text>
       {props.trailing ? <Icon name={props.trailing} size={18} color={c.text} /> : null}
@@ -145,10 +145,11 @@ export function Chip(props: { kind: ChipKind; label: string; icon?: IconName }) 
   const c = CHIP()[props.kind];
   const solid = useHighContrast();
   return (
+    // Not a live region: status changes are announced once by the screen, so a
+    // background re-read never interrupts a student exploring the board.
     <View
       accessible
       accessibilityLabel={props.label}
-      accessibilityLiveRegion="polite"
       style={[styles().chip, { backgroundColor: c.bg, borderColor: c.ring }, props.kind === "neutral" && glass(solid)]}
     >
       {props.icon ? (
@@ -211,8 +212,9 @@ export function CameraStatus(props: { tone: "active" | "hint" | "warn"; kicker: 
   const solid = useHighContrast();
   return (
     <View
+      // Not a live region: the camera screen speaks each hint once, through
+      // TalkBack when it is on, so the two never overlap.
       accessible
-      accessibilityLiveRegion="polite"
       accessibilityLabel={[props.title, props.detail].filter(Boolean).join(". ")}
       style={[styles().card, styles().cameraCard, glass(solid), warn && { borderColor: d.warnRing, borderTopColor: d.warn }]}
     >
@@ -291,7 +293,7 @@ export function Toggle(props: { value: boolean; label: string; onChange: (value:
 
 const styles = themed(() =>
   StyleSheet.create({
-  button: { height: 52, borderRadius: 14, borderWidth: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16 },
+  button: { minHeight: 52, paddingVertical: 8, borderRadius: 14, borderWidth: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16 },
   primary: { shadowColor: t.primary, shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
   pressed: { transform: [{ scale: 0.97 }] },
   disabled: { opacity: 0.5 },

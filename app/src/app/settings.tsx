@@ -64,13 +64,13 @@ export default function Settings() {
               ["raba", "Raba"],
               ["sorot", "Sorot"],
             ]}
-            onChange={(mode) => setPrefs({ mode: mode === "ask" ? null : (mode as Prefs["mode"]) })}
+            onChange={(mode) => setPrefs({ mode: mode as Prefs["mode"] })}
           />
         </Section>
 
         {/* For testers: a long press opens the developer menu. */}
         <Pressable onLongPress={() => router.push("/dev")} accessibilityHint="Tekan lama untuk menu developer" style={s.version}>
-          <Text style={[type.small, { color: t.text4 }]}>{`RabaRuang ${Constants.expoConfig?.version ?? ""}`}</Text>
+          <Text style={[type.small, { color: t.text3 }]}>{`RabaRuang ${Constants.expoConfig?.version ?? ""}`}</Text>
         </Pressable>
       </ScrollView>
     </View>

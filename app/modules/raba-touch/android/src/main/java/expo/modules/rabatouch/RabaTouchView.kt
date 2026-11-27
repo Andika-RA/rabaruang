@@ -64,6 +64,16 @@ class RabaTouchView(context: Context, appContext: AppContext) : ExpoView(context
     tolerance = (dp * density).toFloat()
   }
 
+  // What TalkBack says on the board itself, before its parts.
+  fun setHostLabel(label: String) {
+    contentDescription = label
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    helper.invalidateRoot()
+  }
+
   // With TalkBack on, a sliding finger arrives here as hover events. The view
   // claims every hover, even over empty canvas: the helper alone returns false
   // there, and then the parent stops sending moves and the final exit, so the
@@ -103,8 +113,11 @@ class RabaTouchView(context: Context, appContext: AppContext) : ExpoView(context
     helper.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
   }
 
+  // The part under the finger is decided here only, with the same rules TalkBack
+  // uses, so the tone, the readout and TalkBack's focus always agree.
   private fun explore(event: MotionEvent, source: String) {
-    onExplore(mapOf("x" to event.x / density, "y" to event.y / density, "source" to source))
+    val id = nodes.getOrNull(hit(event.x, event.y))?.id ?: ""
+    onExplore(mapOf("x" to event.x / density, "y" to event.y / density, "id" to id, "source" to source))
   }
 
   // Mirrors hitTest in src/lib/board.ts: marks win over lines, and curves win
@@ -190,7 +203,6 @@ class RabaTouchView(context: Context, appContext: AppContext) : ExpoView(context
       node.contentDescription = n?.label ?: ""
       @Suppress("DEPRECATION")
       node.setBoundsInParent(if (n == null) Rect(0, 0, 1, 1) else bounds(n))
-      node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
     }
 
     // TalkBack moved its focus to a part, by touch or by swipe: JS shows it.
@@ -200,13 +212,12 @@ class RabaTouchView(context: Context, appContext: AppContext) : ExpoView(context
       if (n != null && event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) {
         onFocusNode(mapOf("id" to n.id))
       }
+      if (event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED) {
+        onFocusNode(mapOf("id" to ""))
+      }
     }
 
-    override fun onPerformActionForVirtualView(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
-      val n = nodes.getOrNull(virtualViewId) ?: return false
-      if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
-      onFocusNode(mapOf("id" to n.id, "activated" to true))
-      return true
-    }
+    // Parts are only read, never activated.
+    override fun onPerformActionForVirtualView(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean = false
   }
 }

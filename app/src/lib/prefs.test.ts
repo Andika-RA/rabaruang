@@ -12,3 +12,8 @@ test("saved values are kept, wrong ones fall back, caption size is clamped", () 
   expect(prefs).toEqual({ ...DEFAULT_PREFS, mode: "sorot", theme: "light", captionSize: 48, tone: false });
   expect(parsePrefs(JSON.stringify({ captionSize: 5, mode: "both" }))).toEqual({ ...DEFAULT_PREFS, captionSize: 20 });
 });
+
+test("'ask' is kept apart from 'not chosen yet'", () => {
+  expect(parsePrefs(JSON.stringify({ mode: "ask" })).mode).toBe("ask");
+  expect(parsePrefs(JSON.stringify({ mode: null })).mode).toBeNull();
+});

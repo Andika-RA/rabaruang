@@ -18,6 +18,10 @@ class RabaTouchModule : Module() {
       Prop("tolerance") { view: RabaTouchView, dp: Double ->
         view.setTolerance(dp)
       }
+
+      Prop("hostLabel") { view: RabaTouchView, label: String ->
+        view.setHostLabel(label)
+      }
     }
   }
 }

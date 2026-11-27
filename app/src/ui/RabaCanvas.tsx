@@ -2,13 +2,16 @@
 // labelled points, unsure labels as amber dashed boxes, and the teal point
 // under the finger. Matches the Figma "RabaCanvas" component.
 
+import { memo } from "react";
+import { View } from "react-native";
 import Svg, { Circle, G, Line, Polygon, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import type { BoardElement, Point, View as BoardView } from "../lib/board";
 import { font, t } from "./theme";
 
 const pts = (points: Point[]) => points.map((p) => `${p.x},${p.y}`).join(" ");
 
-export function RabaCanvas(props: { view: BoardView; width: number; height: number; finger?: Point | null; ring?: BoardElement | null }) {
+// Memoised: the drawing only changes with the board, not with the finger.
+export const RabaCanvas = memo(function RabaCanvas(props: { view: BoardView; width: number; height: number; finger?: Point | null; ring?: BoardElement | null }) {
   const { view, width, height, finger, ring } = props;
   const step = Math.max(28, Math.round(width / 9));
   const cols = Math.ceil(width / step);
@@ -73,5 +76,19 @@ export function RabaCanvas(props: { view: BoardView; width: number; height: numb
         </G>
       ) : null}
     </Svg>
+  );
+});
+
+// The teal point under the finger, drawn on its own small layer.
+export function FingerPoint({ finger, width, height }: { finger: Point | null; width: number; height: number }) {
+  if (!finger) return null;
+  return (
+    <View style={{ position: "absolute", left: 0, top: 0, width, height }} pointerEvents="none">
+      <Svg width={width} height={height}>
+        <Circle cx={finger.x} cy={finger.y} r={30} fill={t.point} fillOpacity={0.08} />
+        <Circle cx={finger.x} cy={finger.y} r={20} fill="none" stroke={t.point} strokeOpacity={0.45} strokeWidth={1.5} />
+        <Circle cx={finger.x} cy={finger.y} r={9} fill={t.point} stroke="#FFFFFF" strokeWidth={3.5} />
+      </Svg>
+    </View>
   );
 }

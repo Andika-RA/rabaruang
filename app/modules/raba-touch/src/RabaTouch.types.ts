@@ -17,8 +17,13 @@ export type RabaNode = {
 export type RabaTouchViewProps = {
   nodes: RabaNode[];
   tolerance: number;
-  onExplore: (event: { nativeEvent: { x: number; y: number; source: "touch" | "hover" } }) => void;
+  // What TalkBack says on the board itself, before its parts.
+  hostLabel: string;
+  // id: the part under the finger ("" for none), decided natively with
+  // TalkBack's rules so both always agree.
+  onExplore: (event: { nativeEvent: { x: number; y: number; id: string; source: "touch" | "hover" } }) => void;
   onTouching: (event: { nativeEvent: { down: boolean } }) => void;
-  onFocusNode: (event: { nativeEvent: { id: string; activated?: boolean } }) => void;
+  // id "" when TalkBack's focus leaves the board.
+  onFocusNode: (event: { nativeEvent: { id: string } }) => void;
   style?: StyleProp<ViewStyle>;
 };

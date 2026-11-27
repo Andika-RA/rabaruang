@@ -1,10 +1,10 @@
 import { router } from "expo-router";
 import { useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
+import { AccessibilityInfo, PixelRatio, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RabaTouchView } from "../../modules/raba-touch";
-import { BOARD_WORDS, findPhrase, fixCaption, hitTest, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardElement, type Point } from "../lib/board";
+import { BOARD_WORDS, findPhrase, fixCaption, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardElement, type Point } from "../lib/board";
 import { checkOffline, startCaptions, stopCaptions, type Offline } from "../lib/captions";
 import { captionLog, EMPTY_LOG, type CaptionLine } from "../lib/captions-log";
 import { getPrefs, usePrefs } from "../lib/use-prefs";
@@ -14,7 +14,7 @@ import { getReading } from "../lib/store";
 import { BoardPhoto } from "../ui/BoardPhoto";
 import { Button, Chip, ReadoutCard, TopBar } from "../ui/components";
 import { Icon } from "../ui/icons";
-import { RabaCanvas } from "../ui/RabaCanvas";
+import { FingerPoint, RabaCanvas } from "../ui/RabaCanvas";
 import { t, type, themed } from "../ui/theme";
 
 const FINGER = 24; // px either side of a line, about a fingertip
@@ -112,13 +112,18 @@ export function BoardView(props: {
         {view && size ? (
           mode === "raba" ? (
             <View style={[styles().canvas, size]}>
-              <RabaCanvas view={view} width={size.width} height={size.height} finger={finger} />
+              {/* The drawing stays put while the finger moves; only the point is redrawn. */}
+              <RabaCanvas view={view} width={size.width} height={size.height} />
+              <FingerPoint finger={finger} width={size.width} height={size.height} />
               <RabaLayer
                 view={view}
                 width={size.width}
                 height={size.height}
                 screenReader={!!screenReader}
-                onActive={setActive}
+                onActive={(element) => {
+                  setActive(element);
+                  setFocused(false);
+                }}
                 onFocused={(element) => {
                   setActive(element);
                   setFocused(!!element);
@@ -200,11 +205,13 @@ function RabaLayer(props: {
   const current = useRef<BoardElement | null>(null);
   const lineTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const nodes = useMemo(() => rabaNodes(view), [view]);
-  const byId = (id: string) => [...view.lines.map((l) => l.source), ...view.marks.map((m) => m.source)].find((e) => e.id === id) ?? null;
+  const byId = (id: string) => (id ? ([...view.lines.map((l) => l.source), ...view.marks.map((m) => m.source)].find((e) => e.id === id) ?? null) : null);
 
-  function explore(x: number, y: number) {
+  // The native layer names the part under the finger, with TalkBack's rules,
+  // so the tone, the readout and TalkBack's focus always agree.
+  function explore(x: number, y: number, id: string) {
     onFinger({ x, y });
-    const element = hitTest(view, x, y, FINGER);
+    const element = byId(id);
     const prefs = getPrefs();
     if (element && isLine(element) && prefs.tone) playTone(element.role, 1 - y / height, x / width);
     else stopTone();
@@ -234,7 +241,8 @@ function RabaLayer(props: {
       style={[StyleSheet.absoluteFill, { width, height }]}
       nodes={nodes}
       tolerance={FINGER}
-      onExplore={(e) => explore(e.nativeEvent.x, e.nativeEvent.y)}
+      hostLabel="Papan. Geser jari untuk menjelajah."
+      onExplore={(e) => explore(e.nativeEvent.x, e.nativeEvent.y, e.nativeEvent.id)}
       onTouching={(e) => {
         if (e.nativeEvent.down) onTouching?.(true);
         else leave();
@@ -268,7 +276,10 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
     dispatch({ type: "final", line: { text, phrase: match.phrase, vague: match.how === "pointing" } });
   });
   useSpeechRecognitionEvent("end", () => setListening(false));
-  useSpeechRecognitionEvent("error", (event) => setError(`${event.error} ${event.message}`.trim()));
+  useSpeechRecognitionEvent("error", (event) => {
+    setListening(false);
+    setError(`${event.error} ${event.message}`.trim());
+  });
 
   async function toggle() {
     if (listening) return stopCaptions();
@@ -316,9 +327,8 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
           <ScrollView
             ref={scroller}
             showsVerticalScrollIndicator={false}
-            style={[s.captions, { height: size.lineHeight * 3 + 30 }]}
+            style={[s.captions, { height: size.lineHeight * PixelRatio.getFontScale() * 3 + 30 }]}
             contentContainerStyle={s.captionsInner}
-            accessibilityLiveRegion="polite"
             onContentSizeChange={() => {
               if (log.pinned) scroller.current?.scrollToEnd({ animated: false });
             }}
@@ -326,9 +336,16 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
             onScrollEndDrag={atBottom}
             onMomentumScrollEnd={atBottom}
           >
-            {log.lines.map((line, i) => (
-              <Caption key={i} line={line} old={i < log.lines.length - 1 || !!log.interim} size={size} />
+            {log.lines.slice(0, -1).map((line, i) => (
+              <Caption key={i} line={line} old size={size} />
             ))}
+            {/* Only the newest line is a live region, so TalkBack reads each new
+                line once instead of the whole history. */}
+            {log.lines.length ? (
+              <View key="newest" accessibilityLiveRegion="polite">
+                <Caption line={log.lines[log.lines.length - 1]!} old={!!log.interim} size={size} />
+              </View>
+            ) : null}
             {log.interim ? <Text style={[type.caption, size, { color: t.text3 }]}>{log.interim}</Text> : null}
             {!log.lines.length && !log.interim ? <Text style={[type.lead, { color: t.text3 }]}>{listening ? "Mendengarkan…" : "Takarir muncul di sini."}</Text> : null}
           </ScrollView>

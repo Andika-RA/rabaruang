@@ -87,3 +87,9 @@ test("the caption marks the phrase as a whole word, not inside another word", ()
   expect(findPhrase("lalu naik sampai titik B", "titik B")).toBe(17);
   expect(findPhrase("tidak ada", "ini")).toBe(-1);
 });
+
+test("a name split by punctuation in the caption is still found and marked", () => {
+  const match = matchSentence(SAMPLE_GRAPH, "lalu naik sampai titik, B");
+  expect(match.phrase).toBe("titik, B");
+  expect(findPhrase("lalu naik sampai titik, B", match.phrase!)).toBe(17);
+});

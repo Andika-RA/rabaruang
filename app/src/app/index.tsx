@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -54,18 +54,23 @@ export default function Home() {
   // switch that off). Raba starts with the tutorial the first time.
   const start = (mode: "raba" | "sorot") => {
     openedOnLaunch = true; // a remounted home must not open the camera again
-    setPrefs({ mode });
+    if (getPrefs().mode !== "ask") setPrefs({ mode });
     if (mode === "raba" && !getPrefs().tutorialSeen) router.push({ pathname: "/tutorial", params: { next: "raba" } });
     else router.push({ pathname: "/live", params: { mode } });
   };
   // Only the first time the model is ready after launch: a home remounted later
   // (a theme change remounts every screen) must not open the camera.
+  // Not over another screen: if the student already went elsewhere while the
+  // model loaded, home stays put. Raba still opens with the tutorial once.
+  const navigation = useNavigation();
   useEffect(() => {
     if (!ready || openedOnLaunch) return;
     openedOnLaunch = true;
     const mode = getPrefs().mode;
-    if (mode) router.push({ pathname: "/live", params: { mode } });
-  }, [ready]);
+    if (!navigation.isFocused() || (mode !== "raba" && mode !== "sorot")) return;
+    if (mode === "raba" && !getPrefs().tutorialSeen) router.push({ pathname: "/tutorial", params: { next: "raba" } });
+    else router.push({ pathname: "/live", params: { mode } });
+  }, [ready, navigation]);
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: t.bg }} contentContainerStyle={[styles().page, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 24 }]}>
@@ -183,7 +188,7 @@ const styles = themed(() =>
   page: { gap: 14, paddingHorizontal: 16 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, paddingBottom: 12 },
   titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
-  bannerHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 28 },
+  bannerHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
   setupRow: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
   preview: { height: 150, borderRadius: 14, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
   modeRow: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 76, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: t.line, backgroundColor: t.surface },

@@ -2,7 +2,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Linking, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { boardShape, isNewBoard } from "../lib/board";
@@ -117,9 +117,8 @@ export default function Live() {
     showRef.current("dipantau");
   };
 
-  useEffect(() => {
-    if (permission && !permission.granted && permission.canAskAgain) requestPermission();
-  }, [permission, requestPermission]);
+  // The camera is asked for from the explainer's button, never on mount: the
+  // student reads why first, and a "deny" does not bring the dialog back.
 
   useEffect(() => {
     if (!cameraReady) return;
@@ -152,7 +151,8 @@ export default function Live() {
       if (text === announced.text && (!repeat || now - announced.at < REPEAT_MS)) return;
       announced = { text, at: now };
       if (mode.current === "sorot") return;
-      if (current.current && screenReader.current) AccessibilityInfo.announceForAccessibility(text);
+      // One voice: through TalkBack when it is on, otherwise the app speaks.
+      if (screenReader.current) AccessibilityInfo.announceForAccessibility(text);
       else speak(text);
     };
     const show = (next: Watch) => {
@@ -309,7 +309,9 @@ export default function Live() {
       if (mode.current === "sorot") return applyRef.current(next);
       if (waiting.current && waiting.current !== next) drop(waiting.current);
       waiting.current = next;
-      setNewBoard(next);
+      // The card appears once the finger lifts: it changes the layout, and the
+      // board must not move under the finger.
+      if (!touchingRef.current) setNewBoard(next);
       show("menunggu");
       announce("Papan berubah. Ketuk Muat papan baru untuk memuatnya.");
     };
@@ -345,8 +347,13 @@ export default function Live() {
           RabaRuang perlu kamera untuk membaca papan
         </Text>
         <Text style={[type.lead, { color: t.text2 }]}>Gambar diproses di ponsel, tidak dikirim ke mana pun, dan dihapus setelah dibaca.</Text>
+        {!permission.canAskAgain ? <Text style={[type.lead, { color: t.warnText }]}>Izin kamera ditolak. Nyalakan di Pengaturan › Aplikasi › RabaRuang › Izin.</Text> : null}
         <View style={{ flex: 1 }} />
-        <Button type="primary" label="Izinkan kamera" onPress={requestPermission} />
+        {permission.canAskAgain ? (
+          <Button type="primary" label="Izinkan kamera" onPress={requestPermission} />
+        ) : (
+          <Button type="primary" label="Buka Pengaturan" onPress={() => Linking.openSettings()} />
+        )}
         <Button type="ghost" label="Kembali" onPress={() => router.back()} />
       </View>
     );
@@ -394,6 +401,7 @@ export default function Live() {
             pending={newBoard ? { onLoad: accept, onLater: putOff } : null}
             onTouching={(touching) => {
               touchingRef.current = touching;
+              if (!touching && waiting.current) setNewBoard(waiting.current);
             }}
           />
         </View>
