@@ -37,11 +37,11 @@ export default function Settings() {
               <Text style={[type.label, { color: t.text3 }]}>{prefs.captionSize}</Text>
             </View>
             <View style={s.stepper}>
-              <Step icon="prev" label="Perkecil teks takarir" onPress={() => setPrefs({ captionSize: Math.max(20, prefs.captionSize - 4) })} />
+              <Step sign="−" label="Perkecil teks takarir" onPress={() => setPrefs({ captionSize: Math.max(20, prefs.captionSize - 4) })} />
               <Text style={[type.caption, { color: t.text2, fontSize: prefs.captionSize, lineHeight: prefs.captionSize * 1.35, flex: 1, textAlign: "center" }]} numberOfLines={2}>
                 titik B
               </Text>
-              <Step icon="next" label="Perbesar teks takarir" onPress={() => setPrefs({ captionSize: Math.min(48, prefs.captionSize + 4) })} />
+              <Step sign="+" label="Perbesar teks takarir" onPress={() => setPrefs({ captionSize: Math.min(48, prefs.captionSize + 4) })} />
             </View>
           </View>
         </Section>
@@ -126,10 +126,10 @@ function Row(props: { icon: IconName; label: string; onPress: () => void }) {
   );
 }
 
-function Step({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+function Step({ sign, label, onPress }: { sign: string; label: string; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles().step}>
-      <Icon name={icon} color={t.text1} />
+      <Text style={[type.title, { color: t.text1, fontSize: 24 }]}>{sign}</Text>
     </Pressable>
   );
 }
