@@ -336,7 +336,7 @@ function Caption({ line, old }: { line: Line; old: boolean }) {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: t.bg },
-  area: { flex: 1, alignItems: "center", justifyContent: "center", marginHorizontal: 16 },
+  area: { flex: 1, alignItems: "center", justifyContent: "flex-start", marginHorizontal: 16 },
   canvas: { borderRadius: 16, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
   bottom: { gap: 12, paddingHorizontal: 16, paddingTop: 12 },
   cues: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },

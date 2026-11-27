@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path, Rect, Text as SvgText } from "react-native-svg";
 import { models, useOpticalCharacterRecognizer } from "react-native-executorch";
@@ -13,10 +13,15 @@ import { Button, Card } from "../ui/components";
 import { Icon, Logo } from "../ui/icons";
 import { font, t, type } from "../ui/theme";
 
+// The Mac's Android emulator crashes loading the text model (it advertises SME2
+// instructions the host cannot run), so the model is skipped there and only the
+// UI is testable. Real phones never match this.
+const EMULATOR = Platform.OS === "android" && /sdk_gphone|emu64|generic/i.test(String((Platform.constants as { Fingerprint?: string }).Fingerprint ?? ""));
+
 export default function Home() {
   const insets = useSafeAreaInsets();
   // About 24 MB, downloaded once, then cached on the phone for offline use.
-  const ocr = useOpticalCharacterRecognizer(models.ocr.PADDLE.PPOCRV6_SMALL.XNNPACK);
+  const ocr = useOpticalCharacterRecognizer(models.ocr.PADDLE.PPOCRV6_SMALL.XNNPACK, { preventLoad: EMULATOR });
   const [offline, setOffline] = useState<Offline | null>(null);
   const [voice, setVoice] = useState<boolean | null>(null);
   const [note, setNote] = useState("");
@@ -45,7 +50,7 @@ export default function Home() {
   }, [ready, test.photo]);
 
   const items = [
-    { ok: ocr.isReady, title: "Model baca tulisan", detail: ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : `Mengunduh ${Math.round(ocr.downloadProgress)}% · sekali saja, butuh internet` },
+    { ok: ocr.isReady, title: "Model baca tulisan", detail: EMULATOR ? "Tidak dimuat di emulator" : ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : `Mengunduh ${Math.round(ocr.downloadProgress)}% · sekali saja, butuh internet` },
     { ok: offline?.state === "ready", title: "Takarir offline (Sorot)", detail: offline === null ? "Memeriksa…" : offline.state === "ready" ? "Siap" : offline.state === "missing" ? "Bahasa Indonesia offline belum terpasang." : offline.reason, action: offline?.state === "missing" ? "download" : undefined },
     { ok: voice === true, title: "Suara bahasa Indonesia", detail: voice === null ? "Memeriksa…" : voice ? "Siap" : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia." },
   ] as const;
@@ -144,9 +149,10 @@ export default function Home() {
 // The Raba card previews the real canvas: blue curve, teal finger point, label B.
 function Preview() {
   const curve = "M0 128 C70 124 105 34 150 34 S232 118 296 120";
+  // The viewBox leaves room above the label, so a wide card never crops it.
   return (
     <View style={styles.preview} accessible={false} importantForAccessibility="no-hide-descendants">
-      <Svg width="100%" height="100%" viewBox="0 0 296 150" preserveAspectRatio="xMidYMid slice">
+      <Svg width="100%" height="100%" viewBox="0 -14 296 164" preserveAspectRatio="xMidYMid slice">
         <Path d={curve} stroke={t.graphGlow} strokeWidth={12} strokeLinecap="round" fill="none" />
         <Path d={curve} stroke={t.graphCurve} strokeWidth={4} strokeLinecap="round" fill="none" />
         <Circle cx={104} cy={66} r={23} fill={t.point} fillOpacity={0.08} />
