@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, PixelRatio, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
+import { AccessibilityInfo, PixelRatio, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RabaTouchView } from "../../modules/raba-touch";
 import { BOARD_WORDS, findPhrase, fixCaption, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardElement, type Point } from "../lib/board";
@@ -120,9 +120,11 @@ export function BoardView(props: {
                 width={size.width}
                 height={size.height}
                 screenReader={!!screenReader}
-                onActive={(element) => {
+                onActive={(element, source) => {
                   setActive(element);
-                  setFocused(false);
+                  // A plain touch drives the readout; with TalkBack the label
+                  // stays "Fokus TalkBack" while the finger rests on a part.
+                  if (source === "touch") setFocused(false);
                 }}
                 onFocused={(element) => {
                   setActive(element);
@@ -196,7 +198,7 @@ function RabaLayer(props: {
   width: number;
   height: number;
   screenReader: boolean;
-  onActive: (element: BoardElement | null) => void;
+  onActive: (element: BoardElement | null, source: "touch" | "hover") => void;
   onFocused: (element: BoardElement | null) => void;
   onFinger: (point: Point | null) => void;
   onTouching?: (touching: boolean) => void;
@@ -209,7 +211,7 @@ function RabaLayer(props: {
 
   // The native layer names the part under the finger, with TalkBack's rules,
   // so the tone, the readout and TalkBack's focus always agree.
-  function explore(x: number, y: number, id: string) {
+  function explore(x: number, y: number, id: string, source: "touch" | "hover") {
     onFinger({ x, y });
     const element = byId(id);
     const prefs = getPrefs();
@@ -218,7 +220,7 @@ function RabaLayer(props: {
     if (element && isLine(element) && prefs.vibrate) buzz();
     if (element === current.current) return;
     current.current = element;
-    onActive(element);
+    onActive(element, source);
     clearTimeout(lineTimer.current);
     if (element && !isLine(element) && prefs.vibrate) buzz(true);
     // With TalkBack on, TalkBack speaks the labels; the app stays quiet.
@@ -233,7 +235,7 @@ function RabaLayer(props: {
     restTone();
     clearTimeout(lineTimer.current);
     current.current = null;
-    if (!screenReader) onActive(null);
+    if (!screenReader) onActive(null, "touch");
   }
 
   return (
@@ -242,7 +244,7 @@ function RabaLayer(props: {
       nodes={nodes}
       tolerance={FINGER}
       hostLabel="Papan. Geser jari untuk menjelajah."
-      onExplore={(e) => explore(e.nativeEvent.x, e.nativeEvent.y, e.nativeEvent.id)}
+      onExplore={(e) => explore(e.nativeEvent.x, e.nativeEvent.y, e.nativeEvent.id, e.nativeEvent.source)}
       onTouching={(e) => {
         if (e.nativeEvent.down) onTouching?.(true);
         else leave();
@@ -255,6 +257,7 @@ function RabaLayer(props: {
 function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement | null) => void }) {
   const { reading } = props;
   const prefs = usePrefs();
+  const window = useWindowDimensions();
   const [offline, setOffline] = useState<Offline | null>(null);
   const [listening, setListening] = useState(false);
   const [log, dispatch] = useReducer(captionLog, EMPTY_LOG);
@@ -327,7 +330,9 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
           <ScrollView
             ref={scroller}
             showsVerticalScrollIndicator={false}
-            style={[s.captions, { height: size.lineHeight * PixelRatio.getFontScale() * 3 + 30 }]}
+            // About three lines, but never more than a third of the screen, so
+            // the board keeps its room at large sizes.
+            style={[s.captions, { height: Math.min(size.lineHeight * PixelRatio.getFontScale() * 3 + 30, window.height / 3) }]}
             contentContainerStyle={s.captionsInner}
             onContentSizeChange={() => {
               if (log.pinned) scroller.current?.scrollToEnd({ animated: false });

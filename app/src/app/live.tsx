@@ -2,7 +2,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Linking, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, AppState, Linking, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { boardShape, isNewBoard } from "../lib/board";
@@ -70,7 +70,15 @@ export default function Live() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ mode?: string }>();
   const startMode: Mode = params.mode === "sorot" ? "sorot" : "raba";
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
+  // Back from Android's settings (after "Buka Pengaturan"): check again, so a
+  // camera turned on there is picked up without leaving this screen.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") getPermission();
+    });
+    return () => sub.remove();
+  }, [getPermission]);
   const camera = useRef<CameraView>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [pictureSize, setPictureSize] = useState<string | undefined>();
@@ -97,6 +105,13 @@ export default function Live() {
   const touchingRef = useRef(false);
   const applyRef = useRef<(next: Reading) => void>(() => {});
   const showRef = useRef<(next: Watch) => void>(() => {});
+  const announceRef = useRef<(text: string) => void>(() => {});
+  // The "Ada papan baru" card and its spoken hint come together, never while a
+  // finger is on the board (the card changes the layout under it).
+  const showNewBoard = (next: Reading) => {
+    setNewBoard(next);
+    announceRef.current("Papan berubah. Ketuk Muat papan baru untuk memuatnya.");
+  };
   // In Raba a newer board never replaces the one under the student's finger by
   // itself: it waits for "Muat papan baru". A board put off with "Nanti" is
   // remembered, so the next re-read does not offer it again.
@@ -311,11 +326,11 @@ export default function Live() {
       waiting.current = next;
       // The card appears once the finger lifts: it changes the layout, and the
       // board must not move under the finger.
-      if (!touchingRef.current) setNewBoard(next);
       show("menunggu");
-      announce("Papan berubah. Ketuk Muat papan baru untuk memuatnya.");
+      if (!touchingRef.current) showNewBoard(next);
     };
     showRef.current = show;
+    announceRef.current = announce;
 
     applyRef.current = (next: Reading) => {
       const old = current.current;
@@ -401,7 +416,7 @@ export default function Live() {
             pending={newBoard ? { onLoad: accept, onLater: putOff } : null}
             onTouching={(touching) => {
               touchingRef.current = touching;
-              if (!touching && waiting.current) setNewBoard(waiting.current);
+              if (!touching && waiting.current && !newBoard) showNewBoard(waiting.current);
             }}
           />
         </View>
