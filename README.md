@@ -44,3 +44,7 @@ See [app/README.md](app/README.md) for the offline test checklist and release bu
 ## AI assistance
 
 Built with Claude Code. The app itself uses no cloud AI.
+
+## License
+
+[MIT](LICENSE) © 2026 Tim kita ke bandung?
