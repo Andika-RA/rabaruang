@@ -305,6 +305,7 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
               still while you read, and new lines are counted on the pill. */}
           <ScrollView
             ref={scroller}
+            showsVerticalScrollIndicator={false}
             style={[s.captions, { height: size.lineHeight * 3 + 30 }]}
             contentContainerStyle={s.captionsInner}
             accessibilityLiveRegion="polite"

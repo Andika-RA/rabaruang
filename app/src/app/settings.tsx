@@ -1,11 +1,11 @@
 import Constants from "expo-constants";
 import { router } from "expo-router";
 import type { ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Prefs } from "../lib/prefs";
 import { setPrefs, usePrefs } from "../lib/use-prefs";
-import { TopBar } from "../ui/components";
+import { Toggle as Switch, TopBar } from "../ui/components";
 import { Icon, type IconName } from "../ui/icons";
 import { t, themed, type } from "../ui/theme";
 
@@ -16,7 +16,7 @@ export default function Settings() {
   return (
     <View style={[s.page, { paddingTop: insets.top }]}>
       <TopBar title="Pengaturan" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 24 }]}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 24 }]}>
         <Section title="Tampilan">
           <Segmented
             label="Tema"
@@ -110,7 +110,7 @@ function Toggle(props: { icon: IconName; label: string; value: boolean; onChange
     <View style={[s.row, !props.last && s.divider]}>
       <Icon name={props.icon} color={t.text1} />
       <Text style={[type.label, { color: t.text1, flex: 1, fontSize: 15 }]}>{props.label}</Text>
-      <Switch value={props.value} onValueChange={props.onChange} accessibilityLabel={props.label} trackColor={{ true: t.primary, false: t.lineStrong }} thumbColor="#FFFFFF" />
+      <Switch value={props.value} onChange={props.onChange} label={props.label} />
     </View>
   );
 }

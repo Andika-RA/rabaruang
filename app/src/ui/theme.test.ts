@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contrast, tokens } from "./theme";
+import { blend, contrast, GLASS, tokens } from "./theme";
 
 describe("theme tokens", () => {
   test("both schemes define the same roles", () => {
@@ -22,4 +22,10 @@ describe("theme tokens", () => {
     expect(contrast("#000000", "#FFFFFF")).toBeCloseTo(21, 1);
     expect(contrast("#2563EB", "#0F172A")).toBeCloseTo(3.45, 1);
   });
+});
+
+test("camera glass keeps white text at 7:1 even over a pure white board", () => {
+  // The worst case behind the glass is a bright whiteboard.
+  expect(contrast(tokens.dark.text1, blend(GLASS.tint, GLASS.alpha, "#FFFFFF"))).toBeGreaterThanOrEqual(7);
+  expect(contrast(tokens.dark.text3, blend(GLASS.tint, GLASS.alpha, "#FFFFFF"))).toBeGreaterThanOrEqual(3);
 });

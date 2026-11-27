@@ -73,7 +73,7 @@ export default function Home() {
   }, [ready]);
 
   return (
-    <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={[styles().page, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 24 }]}>
+    <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: t.bg }} contentContainerStyle={[styles().page, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 24 }]}>
       <View style={styles().header}>
         <Logo size={38} on={t.bg === "#0F172A" ? "dark" : "light"} />
         <Text style={[type.title, { color: t.text1, flex: 1 }]} accessibilityRole="header" accessibilityLabel="RabaRuang">

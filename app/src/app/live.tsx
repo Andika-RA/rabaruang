@@ -1,5 +1,6 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { router, useLocalSearchParams } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -397,6 +398,8 @@ export default function Live() {
         </View>
       ) : (
         <View style={[StyleSheet.absoluteFill, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
+          {/* The camera picture is always dark-framed, whatever the theme. */}
+          <StatusBar style="light" />
           <View style={styles().cameraTop}>
             <IconButton icon="close" label="Tutup kamera" onCamera onPress={() => router.back()} />
             <Chip kind="neutral" icon="camera" label="Kamera aktif · offline" />

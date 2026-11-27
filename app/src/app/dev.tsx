@@ -15,7 +15,7 @@ export default function Dev() {
   return (
     <View style={[s.page, { paddingTop: insets.top }]}>
       <TopBar title="Menu developer" subtitle="Untuk penguji, bukan pengguna" chip={<Chip kind="off" label="dev" />} onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 24 }]}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 24 }]}>
         {!reading ? <Text style={[type.body, { color: t.text3 }]}>Belum ada papan yang dibaca.</Text> : null}
         {reading ? (
           <>

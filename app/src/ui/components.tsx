@@ -4,7 +4,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Icon, type IconName } from "./icons";
-import { t, themed, tokens, type } from "./theme";
+import { GLASS, t, themed, tokens, type } from "./theme";
 
 const BUTTON = themed(() => ({
   primary: { bg: t.primary, ring: t.primaryRing, text: t.onPrimary },
@@ -49,14 +49,33 @@ export function Button(props: {
   );
 }
 
+// Whether Android's high-contrast text is on: glass turns solid then.
+export function useHighContrast() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isHighTextContrastEnabled().then(setOn, () => setOn(false));
+    const sub = AccessibilityInfo.addEventListener("highTextContrastChanged", setOn);
+    return () => sub.remove();
+  }, []);
+  return on;
+}
+
+// Glass for controls floating over the camera picture (see GLASS in theme.ts).
+function glass(solid: boolean): ViewStyle {
+  return solid
+    ? { backgroundColor: tokens.dark.surface, borderColor: tokens.dark.text3, borderTopColor: tokens.dark.text3 }
+    : { backgroundColor: `rgba(15,23,42,${GLASS.alpha})`, borderColor: GLASS.edge, borderTopColor: GLASS.highlight };
+}
+
 export function IconButton(props: { icon: IconName; label: string; onPress: () => void; onCamera?: boolean }) {
+  const solid = useHighContrast();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
       hitSlop={2}
       onPress={props.onPress}
-      style={({ pressed }) => [styles().iconButton, props.onCamera && styles().onCamera, pressed && styles().pressed]}
+      style={({ pressed }) => [styles().iconButton, props.onCamera && glass(solid), pressed && styles().pressed]}
     >
       <Icon name={props.icon} color={props.onCamera ? tokens.dark.text1 : t.text1} />
     </Pressable>
@@ -115,7 +134,7 @@ const CHIP = themed(() => ({
   tealStill: { bg: t.chipTealBg, ring: t.chipTealRing, text: t.chipTealText },
   amber: { bg: "rgba(245,158,11,0.14)", ring: t.warnRing, text: "#FEF3C7" },
   red: { bg: "rgba(239,68,68,0.16)", ring: t.dangerRing, text: "#FEE2E2" },
-  neutral: { bg: "rgba(15,23,42,0.82)", ring: "rgba(255,255,255,0.12)", text: tokens.dark.text1 },
+  neutral: { bg: `rgba(15,23,42,${GLASS.alpha})`, ring: GLASS.edge, text: tokens.dark.text1 },
   off: { bg: t.fill, ring: t.lineStrong, text: t.text2 },
 }) as const);
 const CHIP_ICON = themed((): Partial<Record<ChipKind, string>> => ({ amber: t.warnText, red: t.dangerText, neutral: tokens.dark.text1 }));
@@ -124,8 +143,14 @@ type ChipKind = keyof ReturnType<typeof CHIP>;
 // Status chip. Its label is announced politely when it changes.
 export function Chip(props: { kind: ChipKind; label: string; icon?: IconName }) {
   const c = CHIP()[props.kind];
+  const solid = useHighContrast();
   return (
-    <View accessible accessibilityLabel={props.label} accessibilityLiveRegion="polite" style={[styles().chip, { backgroundColor: c.bg, borderColor: c.ring }]}>
+    <View
+      accessible
+      accessibilityLabel={props.label}
+      accessibilityLiveRegion="polite"
+      style={[styles().chip, { backgroundColor: c.bg, borderColor: c.ring }, props.kind === "neutral" && glass(solid)]}
+    >
       {props.icon ? (
         <Icon name={props.icon} size={15} color={CHIP_ICON()[props.kind] ?? c.text} />
       ) : props.kind === "tealPulse" ? (
@@ -183,12 +208,13 @@ export function CameraStatus(props: { tone: "active" | "hint" | "warn"; kicker: 
   const d = tokens.dark;
   const warn = props.tone === "warn";
   const kc = warn ? d.warnText : d.text3;
+  const solid = useHighContrast();
   return (
     <View
       accessible
       accessibilityLiveRegion="polite"
       accessibilityLabel={[props.title, props.detail].filter(Boolean).join(". ")}
-      style={[styles().card, styles().cameraCard, warn && { backgroundColor: "rgba(52,42,22,0.96)", borderColor: d.warnRing }]}
+      style={[styles().card, styles().cameraCard, glass(solid), warn && { borderColor: d.warnRing, borderTopColor: d.warn }]}
     >
       <View style={styles().kickerRow}>
         <Icon name={warn ? "warning" : "spoken"} size={14} color={kc} />
@@ -224,6 +250,35 @@ export function Card(props: { children: ReactNode; style?: StyleProp<ViewStyle> 
   return <View style={[styles().card, { backgroundColor: t.surface, borderColor: t.line }, props.style]}>{props.children}</View>;
 }
 
+// On/off switch drawn in the app's own style (Android's Material switch
+// looked foreign). Announced as a switch with its state.
+export function Toggle(props: { value: boolean; label: string; onChange: (value: boolean) => void }) {
+  const [x] = useState(() => new Animated.Value(props.value ? 1 : 0));
+  useEffect(() => {
+    let cancelled = false;
+    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
+      if (cancelled) return;
+      if (reduce) x.setValue(props.value ? 1 : 0);
+      else Animated.timing(x, { toValue: props.value ? 1 : 0, duration: 180, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.value, x]);
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={props.label}
+      accessibilityState={{ checked: props.value }}
+      hitSlop={8}
+      onPress={() => props.onChange(!props.value)}
+      style={[styles().toggle, { backgroundColor: props.value ? t.primary : t.lineStrong, borderColor: props.value ? t.primaryRing : t.line }]}
+    >
+      <Animated.View style={[styles().knob, { transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, 20] }) }] }]} />
+    </Pressable>
+  );
+}
+
 const styles = themed(() =>
   StyleSheet.create({
   button: { height: 52, borderRadius: 14, borderWidth: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16 },
@@ -231,14 +286,15 @@ const styles = themed(() =>
   pressed: { transform: [{ scale: 0.97 }] },
   disabled: { opacity: 0.5 },
   iconButton: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: t.lineStrong, backgroundColor: t.fill, alignItems: "center", justifyContent: "center" },
-  onCamera: { backgroundColor: "rgba(15,23,42,0.7)" },
   ping: { position: "absolute", borderWidth: 1.5, borderColor: "#2DD4BF" },
   chip: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 28, paddingLeft: 9, paddingRight: 11, borderRadius: 999, borderWidth: 1 },
   topBar: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 12 },
   card: { borderRadius: 16, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 14 },
-  cameraCard: { backgroundColor: "rgba(22,32,51,0.96)", borderColor: "rgba(255,255,255,0.08)", paddingVertical: 16 },
+  cameraCard: { paddingVertical: 16, borderRadius: 20 },
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   track: { height: 6, borderRadius: 9, backgroundColor: "rgba(255,255,255,0.1)", overflow: "hidden", marginTop: 14, marginBottom: 10 },
   bar: { height: 6, borderRadius: 9, backgroundColor: t.point },
+    toggle: { width: 52, height: 32, borderRadius: 999, borderWidth: 1, padding: 3, justifyContent: "center" },
+    knob: { width: 24, height: 24, borderRadius: 999, backgroundColor: "#FFFFFF", shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
   }),
 );

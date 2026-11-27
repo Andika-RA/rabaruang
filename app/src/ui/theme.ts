@@ -130,3 +130,18 @@ export function contrast(a: string, b: string): number {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi! + 0.05) / (lo! + 0.05);
 }
+
+// "Glass" for controls that float over the camera picture: a navy tint with a
+// thin bright edge, not a real blur (Android cannot blur the camera preview).
+// The tint is strong enough that white text stays at 7:1 over a white board;
+// with high-contrast text on, it becomes solid (see glassStyle).
+export const GLASS = { tint: "#0F172A", alpha: 0.74, edge: "rgba(255,255,255,0.16)", highlight: "rgba(255,255,255,0.28)" } as const;
+
+// `fg` at `alpha` over `bg`, as an opaque #RRGGBB.
+export function blend(fg: string, alpha: number, bg: string): string {
+  const ch = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16);
+  return `#${[1, 3, 5]
+    .map((i) => Math.round(ch(fg, i) * alpha + ch(bg, i) * (1 - alpha)))
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
