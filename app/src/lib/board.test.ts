@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from "bun:test";
-import { SAMPLE_GRAPH, boardShape, fixCaption, hitTest, matchSentence, project, talkbackSpots } from "./board";
+import { SAMPLE_GRAPH, boardShape, fixCaption, hitTest, isNewBoard, matchSentence, project, rabaNodes } from "./board";
 
 const view = project(SAMPLE_GRAPH, 1000, 1000);
 
@@ -60,13 +60,24 @@ test("a pointing word is found as a whole word only", () => {
   expect(matchSentence(SAMPLE_GRAPH, "yang lainnya nanti, perhatikan ini").phrase).toBe("ini");
 });
 
-test("TalkBack reaches axes, then curves, then labels left to right, one stop per line", () => {
-  const spots = talkbackSpots(project(SAMPLE_GRAPH, 360, 360));
-  expect(spots.map((s) => s.key)).toEqual(["x", "y", "curve", "a", "b", "c"]);
-  // Labels come last so they sit on top of the curve that runs through them.
-  expect(spots.every((s) => s.w >= 48 && s.h >= 48)).toBe(true);
-  expect(spots.find((s) => s.key === "b")?.label).toBe("Titik B, harga 9, ini puncaknya");
-  // A two-point axis gets its stop halfway along, not at an end.
-  const x = spots.find((s) => s.key === "x")!;
-  expect(x.x + x.w / 2).toBeCloseTo(((120 + 950) / 2 / 1000) * 360, 5);
+test("the native canvas gets axes, then curves, then labels left to right", () => {
+  const nodes = rabaNodes(project(SAMPLE_GRAPH, 360, 360));
+  // TalkBack's swipe order; labels last so they sit on top of the curve.
+  expect(nodes.map((n) => n.id)).toEqual(["x", "y", "curve", "a", "b", "c"]);
+  expect(nodes.find((n) => n.id === "b")).toMatchObject({ kind: "mark", label: "Titik B, harga 9, ini puncaknya" });
+  const curve = nodes.find((n) => n.id === "curve")!;
+  expect(curve).toMatchObject({ kind: "line", role: "curve", label: "Kurva harga" });
+  // Points go across flattened (x0, y0, x1, y1, …) in the view's dp.
+  expect(curve.points!.length).toBe(SAMPLE_GRAPH.lines[2]!.points.length * 2);
+  expect(curve.points!.slice(0, 2)).toEqual([(120 / 1000) * 360, (860 / 1000) * 360]);
+});
+
+test("a board the student put off with Nanti is not offered again; a new drawing is", () => {
+  const known = boardShape(SAMPLE_GRAPH);
+  const curve = SAMPLE_GRAPH.lines.find((l) => l.role === "curve")!;
+  const twoCurves = boardShape({ ...SAMPLE_GRAPH, lines: [...SAMPLE_GRAPH.lines, { ...curve, id: "k2" }] });
+  expect(isNewBoard(twoCurves, known, new Set())).toBe(true);
+  expect(isNewBoard(twoCurves, known, new Set([twoCurves]))).toBe(false);
+  expect(isNewBoard(known, known, new Set())).toBe(false);
+  expect(isNewBoard("", known, new Set())).toBe(false);
 });

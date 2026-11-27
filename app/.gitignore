@@ -41,3 +41,6 @@ yarn-error.*
 /android
 /android
 *.apk
+
+# native module build output
+modules/*/android/build/

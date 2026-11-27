@@ -1,10 +1,13 @@
 import { router } from "expo-router";
 import { useSpeechRecognitionEvent } from "expo-speech-recognition";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BOARD_WORDS, fixCaption, hitTest, isLine, matchSentence, project, spokenOf, talkbackSpots, type BoardElement, type Point } from "../lib/board";
+import { RabaTouchView } from "../../modules/raba-touch";
+import { BOARD_WORDS, fixCaption, hitTest, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardElement, type Point } from "../lib/board";
 import { checkOffline, startCaptions, stopCaptions, type Offline } from "../lib/captions";
+import { captionLog, EMPTY_LOG, type CaptionLine } from "../lib/captions-log";
+import { getPrefs, usePrefs } from "../lib/use-prefs";
 import type { Reading } from "../lib/read-board";
 import { buzz, playTone, restTone, say, speak, stopTone } from "../lib/sound";
 import { getReading } from "../lib/store";
@@ -12,7 +15,7 @@ import { BoardPhoto } from "../ui/BoardPhoto";
 import { Button, Chip, ReadoutCard, TopBar } from "../ui/components";
 import { Icon } from "../ui/icons";
 import { RabaCanvas } from "../ui/RabaCanvas";
-import { t, type } from "../ui/theme";
+import { t, type, themed } from "../ui/theme";
 
 const FINGER = 24; // px either side of a line, about a fingertip
 export type Mode = "raba" | "sorot";
@@ -37,12 +40,21 @@ function useScreenReader() {
   return on;
 }
 
-export function BoardView(props: { reading: Reading; mode: Mode; chip?: ReactNode; notice?: ReactNode; onTouching?: (touching: boolean) => void }) {
-  const { reading, mode, chip, notice, onTouching } = props;
+export function BoardView(props: {
+  reading: Reading;
+  mode: Mode;
+  chip?: ReactNode;
+  notice?: ReactNode;
+  // A newer board read by the camera, waiting for the student (Raba only).
+  pending?: { onLoad: () => void; onLater: () => void } | null;
+  onTouching?: (touching: boolean) => void;
+}) {
+  const { reading, mode, chip, notice, pending, onTouching } = props;
   const insets = useSafeAreaInsets();
   const screenReader = useScreenReader();
   const [active, setActive] = useState<BoardElement | null>(null);
   const [finger, setFinger] = useState<Point | null>(null);
+  const [focused, setFocused] = useState(false); // the readout follows TalkBack's focus
   const [area, setArea] = useState<{ width: number; height: number } | null>(null);
 
   // The board keeps the photo's shape (the sample is 4:3) and fits the space
@@ -63,7 +75,7 @@ export function BoardView(props: { reading: Reading; mode: Mode; chip?: ReactNod
   // microphone does not caption the phone. A replaced board says so first.
   const first = useRef(reading);
   useEffect(() => {
-    if (mode !== "raba") return;
+    if (mode !== "raba" || !getPrefs().autoSummary) return;
     const words = reading.board.found ? reading.board.summary : reading.board.hint;
     const text = reading === first.current ? words : `Papan berubah. ${words}`;
     if (screenReader) AccessibilityInfo.announceForAccessibility(text);
@@ -84,7 +96,7 @@ export function BoardView(props: { reading: Reading; mode: Mode; chip?: ReactNod
   };
 
   return (
-    <View style={[styles.page, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
+    <View style={[styles().page, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
       <TopBar
         title={mode === "raba" ? board.title || "Papan" : "Sorot"}
         subtitle={mode === "raba" ? (unsure ? `${unsure} tulisan kurang jelas` : named ? `${named} titik berlabel` : undefined) : "Takarir offline"}
@@ -92,10 +104,10 @@ export function BoardView(props: { reading: Reading; mode: Mode; chip?: ReactNod
         onBack={() => router.back()}
       />
       {notice}
-      <View style={styles.area} onLayout={(e) => setArea({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
+      <View style={styles().area} onLayout={(e) => setArea({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
         {view && size ? (
           mode === "raba" ? (
-            <View style={[styles.canvas, size]}>
+            <View style={[styles().canvas, size]}>
               <RabaCanvas view={view} width={size.width} height={size.height} finger={finger} />
               <RabaLayer
                 view={view}
@@ -103,6 +115,10 @@ export function BoardView(props: { reading: Reading; mode: Mode; chip?: ReactNod
                 height={size.height}
                 screenReader={screenReader}
                 onActive={setActive}
+                onFocused={(element) => {
+                  setActive(element);
+                  setFocused(!!element);
+                }}
                 onFinger={setFinger}
                 onTouching={onTouching}
               />
@@ -110,17 +126,24 @@ export function BoardView(props: { reading: Reading; mode: Mode; chip?: ReactNod
           ) : reading.photo ? (
             <BoardPhoto uri={reading.photo.uri} view={view} width={size.width} height={size.height} ring={shown} />
           ) : (
-            <View style={[styles.canvas, size]} importantForAccessibility="no-hide-descendants">
+            <View style={[styles().canvas, size]} importantForAccessibility="no-hide-descendants">
               <RabaCanvas view={view} width={size.width} height={size.height} ring={shown} />
             </View>
           )
         ) : null}
       </View>
 
-      {mode === "raba" ? (
-        <View style={styles.bottom}>
-          <Readout element={shown} />
-          {screenReader ? <Text style={[type.small, { color: t.text3 }]}>TalkBack aktif: label dibacakan TalkBack. Nada belum berbunyi saat TalkBack aktif.</Text> : null}
+      {mode === "raba" && pending ? (
+        <View style={styles().bottom}>
+          <ReadoutCard tone="teal" icon="retake" kicker="Papan berubah" value="Ada papan baru" detail="Papan ini tetap sampai kamu memuat yang baru." />
+          <View style={styles().row}>
+            <Button type="secondary" label="Nanti" onPress={pending.onLater} />
+            <Button type="primary" label="Muat papan baru" icon="retake" onPress={pending.onLoad} style={{ flex: 1 }} />
+          </View>
+        </View>
+      ) : mode === "raba" ? (
+        <View style={styles().bottom}>
+          <Readout element={shown} kicker={focused && screenReader ? "Fokus TalkBack" : "Di bawah jari"} />
           <Button type="primary" label="Ringkasan" icon="summary" onPress={summary} />
         </View>
       ) : (
@@ -131,7 +154,7 @@ export function BoardView(props: { reading: Reading; mode: Mode; chip?: ReactNod
 }
 
 // What is under the finger, as the app says it.
-function Readout({ element }: { element: BoardElement | null }) {
+function Readout({ element, kicker }: { element: BoardElement | null; kicker: string }) {
   if (!element) return <ReadoutCard kicker="Di bawah jari" value="Sentuh dan geser jari di gambar." />;
   if (!isLine(element) && element.uncertain) {
     return <ReadoutCard tone="warn" icon="warning" kicker="Kurang yakin" value="Tulisan tidak terbaca" detail="Tulisan di bagian ini tidak terbaca dengan yakin." />;
@@ -139,11 +162,11 @@ function Readout({ element }: { element: BoardElement | null }) {
   const line = isLine(element);
   return (
     <ReadoutCard
-      kicker="Di bawah jari"
+      kicker={kicker}
       value={spokenOf(element)}
       detail={
         line && element.role !== "axis" ? (
-          <View style={styles.cues}>
+          <View style={styles().cues}>
             <Icon name="tone" size={16} color={t.text3} />
             <Text style={[type.small, { color: t.text2 }]}>Nada mengikuti tinggi</Text>
             <Icon name="vibrate" size={16} color={t.text3} />
@@ -155,43 +178,42 @@ function Readout({ element }: { element: BoardElement | null }) {
   );
 }
 
-// Touch surface for Raba. Without a screen reader, the finger drives tone and
-// speech. With TalkBack on, touches become exploration, so every part of the
-// board is exposed as its own accessible element instead (labels last, see
-// talkbackSpots).
+// Touch surface for Raba: the native layer (modules/raba-touch) reports the
+// finger with or without TalkBack, so the tone and vibration always follow it.
+// With TalkBack on, TalkBack speaks the labels (the app stays quiet) and its
+// focus can reach every part by touch or by swipe.
 function RabaLayer(props: {
   view: NonNullable<ReturnType<typeof project>>;
   width: number;
   height: number;
   screenReader: boolean;
   onActive: (element: BoardElement | null) => void;
+  onFocused: (element: BoardElement | null) => void;
   onFinger: (point: Point | null) => void;
   onTouching?: (touching: boolean) => void;
 }) {
-  const { view, width, height, screenReader, onActive, onFinger, onTouching } = props;
+  const { view, width, height, screenReader, onActive, onFocused, onFinger, onTouching } = props;
   const current = useRef<BoardElement | null>(null);
   const lineTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const nodes = useMemo(() => rabaNodes(view), [view]);
+  const byId = (id: string) => [...view.lines.map((l) => l.source), ...view.marks.map((m) => m.source)].find((e) => e.id === id) ?? null;
 
   function explore(x: number, y: number) {
     onFinger({ x, y });
     const element = hitTest(view, x, y, FINGER);
-    if (element && isLine(element)) {
-      playTone(element.role, 1 - y / height, x / width);
-      buzz();
-    } else {
-      stopTone();
-    }
+    const prefs = getPrefs();
+    if (element && isLine(element) && prefs.tone) playTone(element.role, 1 - y / height, x / width);
+    else stopTone();
+    if (element && isLine(element) && prefs.vibrate) buzz();
     if (element === current.current) return;
     current.current = element;
     onActive(element);
     clearTimeout(lineTimer.current);
-    if (!element) return;
-    if (isLine(element)) {
-      lineTimer.current = setTimeout(() => say(element.label), 450);
-    } else {
-      buzz(true);
-      say(element.spoken);
-    }
+    if (element && !isLine(element) && prefs.vibrate) buzz(true);
+    // With TalkBack on, TalkBack speaks the labels; the app stays quiet.
+    if (!element || screenReader) return;
+    if (isLine(element)) lineTimer.current = setTimeout(() => say(element.label), 450);
+    else say(element.spoken);
   }
 
   function leave() {
@@ -200,52 +222,32 @@ function RabaLayer(props: {
     restTone();
     clearTimeout(lineTimer.current);
     current.current = null;
-    onActive(null);
-  }
-
-  if (screenReader) {
-    return (
-      <View style={[StyleSheet.absoluteFill, { width, height }]}>
-        {talkbackSpots(view).map((s) => (
-          <View
-            key={s.key}
-            accessible
-            accessibilityLabel={s.label}
-            onAccessibilityTap={() => onActive([...view.lines.map((l) => l.source), ...view.marks.map((m) => m.source)].find((e) => e.id === s.key) ?? null)}
-            style={{ position: "absolute", left: s.x, top: s.y, width: s.w, height: s.h }}
-          />
-        ))}
-      </View>
-    );
+    if (!screenReader) onActive(null);
   }
 
   return (
-    <View
+    <RabaTouchView
       style={[StyleSheet.absoluteFill, { width, height }]}
-      accessibilityLabel="Papan. Geser jari untuk menjelajah."
-      onStartShouldSetResponder={() => true}
-      onMoveShouldSetResponder={() => true}
-      onResponderTerminationRequest={() => false}
-      onResponderGrant={(e) => {
-        onTouching?.(true);
-        explore(e.nativeEvent.locationX, e.nativeEvent.locationY);
+      nodes={nodes}
+      tolerance={FINGER}
+      onExplore={(e) => explore(e.nativeEvent.x, e.nativeEvent.y)}
+      onTouching={(e) => {
+        if (e.nativeEvent.down) onTouching?.(true);
+        else leave();
       }}
-      onResponderMove={(e) => explore(e.nativeEvent.locationX, e.nativeEvent.locationY)}
-      onResponderRelease={leave}
-      onResponderTerminate={leave}
+      onFocusNode={(e) => onFocused(byId(e.nativeEvent.id))}
     />
   );
 }
 
-type Line = { text: string; phrase?: string; vague?: boolean };
-
 function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement | null) => void }) {
   const { reading } = props;
+  const prefs = usePrefs();
   const [offline, setOffline] = useState<Offline | null>(null);
   const [listening, setListening] = useState(false);
-  const [lines, setLines] = useState<Line[]>([]);
-  const [interim, setInterim] = useState("");
+  const [log, dispatch] = useReducer(captionLog, EMPTY_LOG);
   const [error, setError] = useState("");
+  const scroller = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
     checkOffline().then(setOffline);
@@ -253,14 +255,13 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
 
   useSpeechRecognitionEvent("result", (event) => {
     const text = fixCaption(event.results[0]?.transcript ?? "");
-    if (!event.isFinal) return setInterim(text);
-    setInterim("");
-    if (!text) return;
+    if (!event.isFinal) return dispatch({ type: "interim", text });
+    if (!text) return dispatch({ type: "interim", text: "" });
     const match = matchSentence(reading.board, text);
     // Low confidence means no highlight: a vague "ini" never guesses a part.
     if (match.how === "named") props.onActive(match.element);
     if (match.how === "pointing") props.onActive(null);
-    setLines((previous) => [...previous.slice(-2), { text, phrase: match.phrase, vague: match.how === "pointing" }]);
+    dispatch({ type: "final", line: { text, phrase: match.phrase, vague: match.how === "pointing" } });
   });
   useSpeechRecognitionEvent("end", () => setListening(false));
   useSpeechRecognitionEvent("error", (event) => setError(`${event.error} ${event.message}`.trim()));
@@ -278,9 +279,10 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
     }
   }
 
+  const s = styles();
   if (offline && offline.state !== "ready") {
     return (
-      <View style={styles.bottom}>
+      <View style={s.bottom}>
         <ReadoutCard
           tone="warn"
           icon="download"
@@ -292,17 +294,47 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
     );
   }
 
+  const size = { fontSize: prefs.captionSize, lineHeight: Math.round(prefs.captionSize * 1.4) };
   return (
-    <View style={styles.bottom}>
+    <View style={s.bottom}>
       {error ? (
         <ReadoutCard tone="danger" icon="warning" kicker="Takarir berhenti" value="Mikrofon berhenti" detail={error} />
       ) : (
-        <View style={styles.captions} accessibilityLiveRegion="polite">
-          {lines.map((line, i) => (
-            <Caption key={i} line={line} old={i < lines.length - 1 || !!interim} />
-          ))}
-          {interim ? <Text style={[type.caption, { color: t.text3 }]}>{interim}</Text> : null}
-          {!lines.length && !interim ? <Text style={[type.lead, { color: t.text3 }]}>{listening ? "Mendengarkan…" : "Takarir muncul di sini."}</Text> : null}
+        <View>
+          {/* About three lines show; drag down to read back. The view stays
+              still while you read, and new lines are counted on the pill. */}
+          <ScrollView
+            ref={scroller}
+            style={[s.captions, { height: size.lineHeight * 3 + 30 }]}
+            contentContainerStyle={s.captionsInner}
+            accessibilityLiveRegion="polite"
+            onContentSizeChange={() => {
+              if (log.pinned) scroller.current?.scrollToEnd({ animated: false });
+            }}
+            onScrollBeginDrag={() => dispatch({ type: "scroll-up" })}
+            onMomentumScrollEnd={(e) => {
+              const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+              if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 8) dispatch({ type: "back-to-live" });
+            }}
+          >
+            {log.lines.map((line, i) => (
+              <Caption key={i} line={line} old={i < log.lines.length - 1 || !!log.interim} size={size} />
+            ))}
+            {log.interim ? <Text style={[type.caption, size, { color: t.text3 }]}>{log.interim}</Text> : null}
+            {!log.lines.length && !log.interim ? <Text style={[type.lead, { color: t.text3 }]}>{listening ? "Mendengarkan…" : "Takarir muncul di sini."}</Text> : null}
+          </ScrollView>
+          {!log.pinned ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                dispatch({ type: "back-to-live" });
+                scroller.current?.scrollToEnd({ animated: true });
+              }}
+              style={s.pill}
+            >
+              <Text style={[type.label, { color: t.onPrimary, fontSize: 14 }]}>{log.unseen ? `Kembali ke live · ${log.unseen} baris baru` : "Kembali ke live"}</Text>
+            </Pressable>
+          ) : null}
         </View>
       )}
       {listening ? (
@@ -317,16 +349,16 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
 // One caption line. The words that named a part are bold and underlined in
 // teal, the same colour as the ring on the board; vague words get a plain grey
 // underline and nothing is ringed.
-function Caption({ line, old }: { line: Line; old: boolean }) {
+function Caption({ line, old, size }: { line: CaptionLine; old: boolean; size: { fontSize: number; lineHeight: number } }) {
   const color = old ? t.text4 : t.text1;
   const at = line.phrase ? line.text.indexOf(line.phrase) : -1;
-  if (at < 0) return <Text style={[type.caption, { color }]}>{line.text}</Text>;
+  if (at < 0) return <Text style={[type.caption, size, { color }]}>{line.text}</Text>;
   const end = at + line.phrase!.length;
   const mark = line.vague
     ? { textDecorationLine: "underline" as const, textDecorationColor: t.text3 }
     : { color: old ? t.text3 : t.pointText, fontWeight: "700" as const, textDecorationLine: "underline" as const };
   return (
-    <Text style={[type.caption, { color }]}>
+    <Text style={[type.caption, size, { color }]}>
       {line.text.slice(0, at)}
       <Text style={mark}>{line.text.slice(at, end)}</Text>
       {line.text.slice(end)}
@@ -334,11 +366,16 @@ function Caption({ line, old }: { line: Line; old: boolean }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   page: { flex: 1, backgroundColor: t.bg },
   area: { flex: 1, alignItems: "center", justifyContent: "flex-start", marginHorizontal: 16 },
   canvas: { borderRadius: 16, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
   bottom: { gap: 12, paddingHorizontal: 16, paddingTop: 12 },
+  row: { flexDirection: "row", gap: 10 },
   cues: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
-  captions: { minHeight: 140, justifyContent: "flex-end", paddingHorizontal: 18, paddingVertical: 14, borderRadius: 16, backgroundColor: t.recess, borderWidth: 1, borderColor: t.line, gap: 2 },
-});
+  captions: { borderRadius: 16, backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
+    captionsInner: { flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 18, paddingVertical: 14, gap: 2 },
+    pill: { position: "absolute", alignSelf: "center", bottom: 10, minHeight: 40, paddingHorizontal: 16, borderRadius: 999, backgroundColor: t.primary, justifyContent: "center" },
+  }),
+);

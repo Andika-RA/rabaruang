@@ -4,13 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
-import { boardShape } from "../lib/board";
+import { boardShape, isNewBoard } from "../lib/board";
 import { forget, readPhoto, smallGray, type Reading } from "../lib/read-board";
 import { speak } from "../lib/sound";
-import { getRecognizer } from "../lib/store";
+import { getRecognizer, setNumbers, setReading as keepReading } from "../lib/store";
 import { checkFrame, inkChanged, judge, LIMITS, moved, needsReread, settled, type FrameCheck, type FrameState } from "../lib/vision/frame";
 import { Button, CameraStatus, Chip, IconButton } from "../ui/components";
-import { t, type } from "../ui/theme";
+import { t, type, themed } from "../ui/theme";
 import { BoardView, type Mode } from "./board";
 
 // Before the first reading: guide the camera. After it: watch the board.
@@ -30,7 +30,7 @@ const WATCH: Record<Watch, string> = {
   dipantau: "Papan dipantau.",
   membaca: "Membaca perubahan papan…",
   diperbarui: "Papan diperbarui. Tetap dipantau.",
-  menunggu: "Papan berubah. Diperbarui saat jari diangkat.",
+  menunggu: "Papan berubah. Ketuk Muat papan baru untuk memuatnya.",
   lepas: "Papan tidak terlihat. Perubahan tidak dipantau. Papan terakhir tetap bisa dijelajahi.",
 };
 const REPEAT_MS = 6000; // repeat an unchanged aiming hint this often
@@ -95,6 +95,26 @@ export default function Live() {
   }, []);
   const touchingRef = useRef(false);
   const applyRef = useRef<(next: Reading) => void>(() => {});
+  const showRef = useRef<(next: Watch) => void>(() => {});
+  // In Raba a newer board never replaces the one under the student's finger by
+  // itself: it waits for "Muat papan baru". A board put off with "Nanti" is
+  // remembered, so the next re-read does not offer it again.
+  const dismissed = useRef(new Set<string>());
+  const [newBoard, setNewBoard] = useState<Reading | null>(null);
+  const accept = () => {
+    const next = waiting.current;
+    setNewBoard(null);
+    if (next) applyRef.current(next);
+  };
+  const putOff = () => {
+    const next = waiting.current;
+    setNewBoard(null);
+    if (!next) return;
+    dismissed.current.add(boardShape(next.board));
+    waiting.current = null;
+    if (next.photo) forget(next.photo.uri);
+    showRef.current("dipantau");
+  };
 
   useEffect(() => {
     if (permission && !permission.granted && permission.canAskAgain) requestPermission();
@@ -162,6 +182,7 @@ export default function Live() {
         steady = result.steady;
         setCheck(frame);
         setChecks((n) => n + 1);
+        setNumbers(`tajam ${frame.sharpness.toFixed(0)} · tinta ${(frame.ink * 100).toFixed(1)}% · gerak ${(frame.change * 100).toFixed(0)}%`);
         const now = Date.now();
 
         if (!current.current) {
@@ -183,6 +204,7 @@ export default function Live() {
             return;
           }
           current.current = first;
+          keepReading(first);
           if (__DEV__) console.log("RabaRuang board:", first.board.summary);
           inks = [frame.ink];
           inkAtRead = frame.ink;
@@ -248,7 +270,7 @@ export default function Live() {
         // then the second reading confirms it.
         const shape = next.board.found ? boardShape(next.board) : "";
         const known = boardShape(current.current.board);
-        const different = shape !== "" && shape !== known;
+        const different = isNewBoard(shape, known, dismissed.current);
         if (different && shape === candidate) {
           candidate = "";
           offer(next);
@@ -280,19 +302,22 @@ export default function Live() {
       }
     })();
 
-    // Shown now, or once the finger lifts.
+    // Sorot applies a new board at once (nothing is under a finger there).
+    // Raba holds it until the student loads it.
     const offer = (next: Reading) => {
-      if (touchingRef.current) {
-        waiting.current = next;
-        show("menunggu");
-      } else {
-        applyRef.current(next);
-      }
+      if (mode.current === "sorot") return applyRef.current(next);
+      if (waiting.current && waiting.current !== next) drop(waiting.current);
+      waiting.current = next;
+      setNewBoard(next);
+      show("menunggu");
+      announce("Papan berubah. Ketuk Muat papan baru untuk memuatnya.");
     };
+    showRef.current = show;
 
     applyRef.current = (next: Reading) => {
       const old = current.current;
       current.current = next;
+      keepReading(next);
       if (__DEV__) console.log("RabaRuang board:", next.board.summary);
       waiting.current = null;
       setReading(next);
@@ -313,7 +338,7 @@ export default function Live() {
   if (!permission) return null;
   if (!permission.granted) {
     return (
-      <View style={[styles.page, { paddingTop: insets.top + 60, paddingBottom: insets.bottom + 24 }]}>
+      <View style={[styles().page, { paddingTop: insets.top + 60, paddingBottom: insets.bottom + 24 }]}>
         <Text style={[type.heading, { color: t.text1 }]} accessibilityRole="header">
           RabaRuang perlu kamera untuk membaca papan
         </Text>
@@ -336,16 +361,16 @@ export default function Live() {
   // screen while aiming, then small and hidden behind the board while it keeps
   // watching. Only its style changes, so it is never remounted.
   return (
-    <View style={styles.fill}>
+    <View style={styles().fill}>
       <View
-        style={reading ? styles.hidden : styles.fill}
+        style={reading ? styles().hidden : styles().fill}
         pointerEvents="none"
         accessible={false}
         importantForAccessibility="no-hide-descendants"
       >
         <CameraView
           ref={camera}
-          style={styles.fill}
+          style={styles().fill}
           facing="back"
           animateShutter={false}
           pictureSize={pictureSize}
@@ -363,21 +388,21 @@ export default function Live() {
             reading={reading}
             mode={startMode}
             chip={<Chip kind={chip.kind} label={chip.label} icon={chip.kind === "amber" ? "warning" : undefined} />}
-            notice={error ? <Text style={[type.small, styles.error]}>{error}</Text> : null}
+            notice={error ? <Text style={[type.small, styles().error]}>{error}</Text> : null}
+            pending={newBoard ? { onLoad: accept, onLater: putOff } : null}
             onTouching={(touching) => {
               touchingRef.current = touching;
-              if (!touching && waiting.current) applyRef.current(waiting.current);
             }}
           />
         </View>
       ) : (
         <View style={[StyleSheet.absoluteFill, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
-          <View style={styles.cameraTop}>
+          <View style={styles().cameraTop}>
             <IconButton icon="close" label="Tutup kamera" onCamera onPress={() => router.back()} />
             <Chip kind="neutral" icon="camera" label="Kamera aktif · offline" />
           </View>
           <FrameGuide found={found} />
-          <View style={styles.cameraBottom}>
+          <View style={styles().cameraBottom}>
             <CameraStatus
               tone={tone}
               kicker={startMode === "sorot" ? "Status" : "Diucapkan"}
@@ -396,7 +421,7 @@ export default function Live() {
 // Corner guides: white while searching, teal once a board is found.
 function FrameGuide({ found }: { found: boolean }) {
   return (
-    <View style={styles.guide} pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+    <View style={styles().guide} pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
       <Svg width="100%" height="100%" viewBox="0 0 324 290" preserveAspectRatio="none">
         <Path
           d="M4 36V4h32M288 4h32v32M320 254v32h-32M36 286H4v-32"
@@ -412,7 +437,8 @@ function FrameGuide({ found }: { found: boolean }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   fill: { flex: 1 },
   page: { flex: 1, gap: 12, paddingHorizontal: 20, backgroundColor: t.bg },
   hidden: { position: "absolute", left: 0, top: 0, width: 72, height: 96 },
@@ -420,4 +446,5 @@ const styles = StyleSheet.create({
   guide: { flex: 1, marginHorizontal: 18, marginVertical: 40 },
   cameraBottom: { gap: 8, paddingHorizontal: 16 },
   error: { color: t.dangerText, paddingHorizontal: 16, paddingBottom: 8 },
-});
+  }),
+);

@@ -191,29 +191,35 @@ export function hitTest(view: View, x: number, y: number, tolerance: number): Bo
   return null;
 }
 
-export type Spot = { key: string; label: string; x: number; y: number; w: number; h: number };
-const MIN_SPOT = 48; // dp, Android's minimum touch target
-const ROLE_SPOT = { axis: 0, curve: 1, link: 2 } as const;
+// A board part for the native Raba canvas (modules/raba-touch), in the view's
+// dp. Lines carry their points flattened (x0, y0, x1, y1, …).
+export type CanvasNode = {
+  id: string;
+  label: string;
+  kind: "line" | "mark";
+  role?: BoardLine["role"];
+  points?: number[];
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+};
+const ROLE_ORDER_TALKBACK = { axis: 0, curve: 1, link: 2 } as const;
 
 // What TalkBack can reach on the canvas, in swipe order: axes, then curves,
-// then labelled parts left to right. One stop per line, at its middle, so a
-// swipe never wades through repeats. Labels come last on purpose: later views
-// sit on top, so a finger on the peak finds "Titik B", not the curve under it.
-export function talkbackSpots(view: View): Spot[] {
-  const square = (key: string, label: string, x: number, y: number, w = 0, h = 0): Spot => {
-    const sw = Math.max(w, MIN_SPOT);
-    const sh = Math.max(h, MIN_SPOT);
-    return { key, label, x: x - sw / 2, y: y - sh / 2, w: sw, h: sh };
-  };
+// then labelled parts left to right. Labels come last on purpose: TalkBack
+// reaches them last, after the lines that frame them.
+export function rabaNodes(view: View): CanvasNode[] {
   const lines = [...view.lines]
-    .sort((a, b) => ROLE_SPOT[a.source.role] - ROLE_SPOT[b.source.role])
-    .map((l) => {
-      // The middle point; for a two-point axis, halfway between its ends.
-      const i = (l.points.length - 1) / 2;
-      const a = l.points[Math.floor(i)] ?? { x: 0, y: 0 };
-      const b = l.points[Math.ceil(i)] ?? a;
-      return square(l.source.id, l.source.label, (a.x + b.x) / 2, (a.y + b.y) / 2);
-    });
-  const marks = [...view.marks].sort((a, b) => a.x - b.x).map((m) => square(m.source.id, m.source.spoken, m.x, m.y, m.w, m.h));
+    .sort((a, b) => ROLE_ORDER_TALKBACK[a.source.role] - ROLE_ORDER_TALKBACK[b.source.role])
+    .map((l): CanvasNode => ({ id: l.source.id, label: l.source.label, kind: "line", role: l.source.role, points: l.points.flatMap((p) => [p.x, p.y]) }));
+  const marks = [...view.marks]
+    .sort((a, b) => a.x - b.x)
+    .map((m): CanvasNode => ({ id: m.source.id, label: m.source.spoken, kind: "mark", x: m.x, y: m.y, w: m.w, h: m.h }));
   return [...lines, ...marks];
 }
+
+// Whether a freshly read board should be offered to the student: it must be a
+// real drawing, differ from the one being explored, and not be one they
+// already put off with "Nanti" (or the camera would offer it every re-read).
+export const isNewBoard = (shape: string, known: string, dismissed: ReadonlySet<string>) => shape !== "" && shape !== known && !dismissed.has(shape);

@@ -9,14 +9,17 @@ import { checkOffline, downloadIndonesian, type Offline } from "../lib/captions"
 import { readPhoto } from "../lib/read-board";
 import { findIndonesianVoice } from "../lib/sound";
 import { setReading, setRecognizer } from "../lib/store";
-import { Button, Card } from "../ui/components";
+import { getPrefs, setPrefs } from "../lib/use-prefs";
+import { Button, Card, IconButton } from "../ui/components";
 import { Icon, Logo } from "../ui/icons";
-import { font, t, type } from "../ui/theme";
+import { font, t, type, themed } from "../ui/theme";
 
 // The Mac's Android emulator crashes loading the text model (it advertises SME2
 // instructions the host cannot run), so the model is skipped there and only the
 // UI is testable. Real phones never match this.
 const EMULATOR = Platform.OS === "android" && /sdk_gphone|emu64|generic/i.test(String((Platform.constants as { Fingerprint?: string }).Fingerprint ?? ""));
+
+let openedOnLaunch = false; // the remembered mode opens once per app start
 
 export default function Home() {
   const insets = useSafeAreaInsets();
@@ -55,15 +58,28 @@ export default function Home() {
     { ok: voice === true, title: "Suara bahasa Indonesia", detail: voice === null ? "Memeriksa…" : voice ? "Siap" : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia." },
   ] as const;
   const done = items.filter((i) => i.ok).length;
-  const start = (mode: "raba" | "sorot") => router.push({ pathname: "/live", params: { mode } });
+  // The pick is remembered and opened straight away next launch (settings can
+  // switch that off). Raba starts with the tutorial the first time.
+  const start = (mode: "raba" | "sorot") => {
+    setPrefs({ mode });
+    if (mode === "raba" && !getPrefs().tutorialSeen) router.push({ pathname: "/tutorial", params: { next: "raba" } });
+    else router.push({ pathname: "/live", params: { mode } });
+  };
+  useEffect(() => {
+    const mode = getPrefs().mode;
+    if (!ready || openedOnLaunch || !mode) return;
+    openedOnLaunch = true;
+    router.push({ pathname: "/live", params: { mode } });
+  }, [ready]);
 
   return (
-    <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={[styles.page, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 24 }]}>
-      <View style={styles.header}>
-        <Logo size={38} />
-        <Text style={[type.title, { color: t.text1 }]} accessibilityRole="header" accessibilityLabel="RabaRuang">
+    <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={[styles().page, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 24 }]}>
+      <View style={styles().header}>
+        <Logo size={38} on={t.bg === "#0F172A" ? "dark" : "light"} />
+        <Text style={[type.title, { color: t.text1, flex: 1 }]} accessibilityRole="header" accessibilityLabel="RabaRuang">
           Raba<Text style={{ color: t.primaryText }}>Ruang</Text>
         </Text>
+        <IconButton icon="settings" label="Pengaturan" onPress={() => router.push("/settings")} />
       </View>
 
       <View style={{ gap: 6, paddingHorizontal: 4 }}>
@@ -75,14 +91,14 @@ export default function Home() {
 
       {done < items.length ? (
         <Card style={{ borderColor: t.warnRing, backgroundColor: t.warnBg, gap: 12 }}>
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles.bannerHead}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles().bannerHead}>
             <Icon name="download" color={t.warnText} />
             <Text style={[type.label, { color: t.text1, flex: 1 }]}>{`Siapkan offline · ${done} dari ${items.length}`}</Text>
             <Icon name="chevron" color={t.text3} />
           </Pressable>
           {open
             ? items.map((item) => (
-                <View key={item.title} style={styles.setupRow}>
+                <View key={item.title} style={styles().setupRow}>
                   <Icon name={item.ok ? "ready" : "warning"} color={item.ok ? t.pointText : t.warnText} />
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={[type.label, { color: t.text1, fontSize: 15 }]}>{item.title}</Text>
@@ -99,7 +115,7 @@ export default function Home() {
 
       <Card style={{ gap: 14, borderRadius: 20 }}>
         <View style={{ gap: 4 }}>
-          <View style={styles.titleRow}>
+          <View style={styles().titleRow}>
             <Text style={[type.display, { color: t.text1 }]}>Raba</Text>
             <Text style={[type.kicker, { color: t.text3, fontSize: 11 }]}>Mode utama</Text>
           </View>
@@ -115,9 +131,9 @@ export default function Home() {
         accessibilityState={{ disabled: !ocr.isReady }}
         disabled={!ocr.isReady}
         onPress={() => start("sorot")}
-        style={({ pressed }) => [styles.modeRow, pressed && { transform: [{ scale: 0.98 }] }, !ocr.isReady && { opacity: 0.5 }]}
+        style={({ pressed }) => [styles().modeRow, pressed && { transform: [{ scale: 0.98 }] }, !ocr.isReady && { opacity: 0.5 }]}
       >
-        <View style={styles.iconBox}>
+        <View style={styles().iconBox}>
           <Icon name="sorot" />
         </View>
         <View style={{ flex: 1 }}>
@@ -128,7 +144,7 @@ export default function Home() {
       </Pressable>
 
       {done === items.length ? (
-        <View style={styles.ready}>
+        <View style={styles().ready}>
           <Icon name="ready" size={18} color={t.pointText} />
           <Text style={[type.chip, { color: t.text3 }]}>Siap dipakai offline</Text>
         </View>
@@ -151,7 +167,7 @@ function Preview() {
   const curve = "M0 128 C70 124 105 34 150 34 S232 118 296 120";
   // The viewBox leaves room above the label, so a wide card never crops it.
   return (
-    <View style={styles.preview} accessible={false} importantForAccessibility="no-hide-descendants">
+    <View style={styles().preview} accessible={false} importantForAccessibility="no-hide-descendants">
       <Svg width="100%" height="100%" viewBox="0 -14 296 164" preserveAspectRatio="xMidYMid slice">
         <Path d={curve} stroke={t.graphGlow} strokeWidth={12} strokeLinecap="round" fill="none" />
         <Path d={curve} stroke={t.graphCurve} strokeWidth={4} strokeLinecap="round" fill="none" />
@@ -167,7 +183,8 @@ function Preview() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   page: { gap: 14, paddingHorizontal: 16 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, paddingBottom: 12 },
   titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
@@ -177,4 +194,5 @@ const styles = StyleSheet.create({
   modeRow: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 76, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: t.line, backgroundColor: t.surface },
   iconBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: t.fill, alignItems: "center", justifyContent: "center" },
   ready: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
-});
+  }),
+);

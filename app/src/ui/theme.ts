@@ -79,9 +79,29 @@ const light: Tokens = {
 
 export const tokens: Record<Scheme, Tokens> = { dark, light };
 
-// Phase A ships the dark theme only (the video look); the system/override
-// switch comes with settings in Phase B.
-export const t = tokens.dark;
+// The live palette. It is filled in place when the theme changes, and the app
+// remounts, so every screen reads the new colours on its next render.
+export const t: Tokens = { ...dark };
+let version = 0;
+
+export function applyScheme(scheme: Scheme) {
+  if (t.bg === tokens[scheme].bg) return;
+  Object.assign(t, tokens[scheme]);
+  version += 1;
+}
+
+// Styles built from the palette, rebuilt once after each theme change.
+export function themed<T>(make: () => T): () => T {
+  let cache: T | undefined;
+  let at = -1;
+  return () => {
+    if (at !== version || cache === undefined) {
+      cache = make();
+      at = version;
+    }
+    return cache;
+  };
+}
 
 export const font = { ui: "Plus Jakarta Sans", read: "Atkinson Hyperlegible Next" } as const;
 
