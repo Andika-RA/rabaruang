@@ -35,6 +35,14 @@ Both reviewers: the architecture is right, the sequencing is wrong for a 30 Nov 
 - Tests: `matchSentence` returns the matched phrase; the `uncertain` flag is set without changing `boardShape`. Run `tsc` and `bun test` before the APK.
 - Rollback: tag `v0.1-prototype` on the commit before Phase A. Check fonts and the hidden camera on the A55 with the first build, not at the end. Record with a still board (auto-apply is still on), and test the staged drawings for beats 3 and 5 on the A55 first.
 
+**Status 28 Nov:** Phase A done (`6cf3ee2`, APK `rabaruang-redesign.apk`). Phase B done in code and on the emulator (`37efcef`):
+- native canvas (accessibility tree shows the axes, the curve and A/B/C in order)
+- held board updates with "Nanti" remembered
+- settings, the light theme, the developer menu, the tutorial, and caption history
+- 200% text checked on home and Raba
+
+Still open, and only checkable on the A55: TalkBack focus and the tone while hovering, the camera and OCR paths, and Sorot. The emulator's injected swipes don't drive TalkBack. The setup checklist stays as the expandable home banner instead of a separate screen.
+
 **Phase B — right after the video:** Task 6 native canvas (no `accessibility*` props on the native view, `invalidateRoot()` on node changes, A55-only verification), the explicit "Muat papan baru" flow (remember dismissed board shapes, keep auto-apply in Sorot, `forget()` dropped photos), setup checklist, permission explainer, settings + light theme + prefs, tutorial, remaining P2 states, caption scroll-back, the `useBoardSession` move, and the 200% pass. Tasks 1–9 below stay the reference for Phase B.
 
 ## Global Constraints
