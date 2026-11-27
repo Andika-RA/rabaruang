@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RabaRuang test boards</title>
+<style>
+  :root { --board: #fbfbf8; --ink: #161616; }
+  html, body { margin: 0; height: 100%; background: var(--board); overflow: hidden; cursor: none; }
+  body.chalk { --board: #22392d; --ink: #f2f2ea; }
+  svg { display: block; width: 100vw; height: 100vh; }
+  text { font-family: "Marker Felt", "Comic Sans MS", "Chalkboard SE", sans-serif; fill: var(--ink); }
+</style>
+</head>
+<body>
+<svg id="board" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet"></svg>
+<script>
+// Test boards for RabaRuang, each drawn the way a hand would: lines wobble a
+// little and corners overshoot. Open boards.html#3 for board 3. `parts` is the
+// exact "Ada ..." list the summary must give and `title` how it must start;
+// `text` boards pass when some writing is read. Nothing else is on the page,
+// so no other text reaches the camera.
+
+// Same wobble every time, so a failure can be reproduced.
+let seed = 1;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+
+const svg = document.getElementById("board");
+function path(points, width = 7) {
+  let d = "";
+  points.forEach(([x, y], i) => (d += `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)} `));
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", d);
+  p.setAttribute("fill", "none");
+  p.setAttribute("stroke", "var(--ink)");
+  p.setAttribute("stroke-width", width);
+  p.setAttribute("stroke-linecap", "round");
+  p.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(p);
+}
+// A hand-drawn straight stroke: many small steps with a slow wobble.
+function line(a, b, wobble = 2.5) {
+  const n = Math.max(8, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 12));
+  const nx = -(b[1] - a[1]), ny = b[0] - a[0], len = Math.hypot(nx, ny) || 1;
+  const phase = rnd() * 3, amp = wobble * (0.6 + 0.4 * Math.abs(rnd()));
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, off = Math.sin(t * Math.PI) * amp * Math.sin(phase + t * 4);
+    pts.push([a[0] + (b[0] - a[0]) * t + (nx / len) * off, a[1] + (b[1] - a[1]) * t + (ny / len) * off]);
+  }
+  path(pts);
+}
+// A closed polygon, one stroke per side, each overshooting its corner slightly.
+function polygon(corners) {
+  corners.forEach((a, i) => {
+    const b = corners[(i + 1) % corners.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy), o = 4 / l;
+    line([a[0] - dx * o, a[1] - dy * o], [b[0] + dx * o, b[1] + dy * o]);
+  });
+}
+function curve(fn, x0, x1, steps = 90) {
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const x = x0 + ((x1 - x0) * i) / steps, y = fn(x);
+    if (y > 15 && y < 685) pts.push([x + rnd() * 0.8, y + rnd() * 0.8]);
+  }
+  path(pts);
+}
+function ellipse(cx, cy, rx, ry, tilt = 0) {
+  const pts = [], ph = rnd() * 6;
+  for (let i = 0; i <= 96; i++) {
+    const a = (i / 96) * 2 * Math.PI, k = 1 + 0.02 * Math.sin(3 * a + ph);
+    const x = rx * k * Math.cos(a), y = ry * k * Math.sin(a);
+    pts.push([cx + x * Math.cos(tilt) - y * Math.sin(tilt), cy + x * Math.sin(tilt) + y * Math.cos(tilt)]);
+  }
+  path(pts);
+}
+function write(words, x, y, size = 46) {
+  const t = document.createElementNS("http://www.w3.org/2000/svg", "text");
+  t.setAttribute("x", x);
+  t.setAttribute("y", y);
+  t.setAttribute("font-size", size);
+  t.setAttribute("text-anchor", "middle");
+  t.textContent = words;
+  svg.appendChild(t);
+}
+const regular = (n, cx, cy, r, start = -Math.PI / 2) =>
+  Array.from({ length: n }, (_, i) => [cx + r * Math.cos(start + (i * 2 * Math.PI) / n), cy + r * Math.sin(start + (i * 2 * Math.PI) / n)]);
+// Axes: an L with the origin bottom left, or a + with the origin in the middle.
+const L = () => (line([120, 600], [900, 600]), line([120, 600], [120, 80]));
+const plus = (oy = 350) => (line([80, oy], [920, oy]), line([500, 660], [500, 40]));
+
+const BOARDS = [
+  { name: "papan kosong", parts: "", blank: true, draw() {} },
+  { name: "grafik parabola (L)", title: "Grafik", parts: "dua sumbu, satu kurva", draw() { L(); curve((x) => 600 - 440 * (1 - ((x - 480) / 220) ** 2), 260, 700); } },
+  { name: "grafik bernama", title: "Grafik", parts: "dua sumbu, satu kurva", draw() { L(); curve((x) => 600 - 400 * (1 - ((x - 470) / 210) ** 2), 260, 680); write("waktu", 860, 660); write("jarak", 120, 50); write("A", 470, 170); } },
+  { name: "y = x² di titik asal (+)", title: "Grafik", parts: "dua sumbu, satu kurva", draw() { plus(500); curve((x) => 500 - ((x - 500) / 200) ** 2 * 420, 270, 730); } },
+  { name: "y = sin x (+)", title: "Grafik", parts: "dua sumbu, satu kurva", draw() { plus(); curve((x) => 350 - 120 * Math.sin(((x - 500) / 800) * 4 * Math.PI), 100, 900, 160); } },
+  { name: "y = x³ (+)", title: "Grafik", parts: "dua sumbu, satu kurva", draw() { plus(); curve((x) => 350 - ((x - 500) / 230) ** 3 * 280, 230, 770); } },
+  { name: "garis lurus (+)", title: "Grafik", parts: "dua sumbu, satu garis lurus", draw() { plus(); line([330, 640], [690, 60]); } },
+  { name: "hiperbola y = 1/x (+)", title: "Grafik", parts: "dua sumbu, dua kurva", draw() { plus(); curve((x) => 350 - 9000 / (x - 500), 530, 920); curve((x) => 350 - 9000 / (x - 500), 80, 470); } },
+  { name: "lingkaran di titik asal (+)", title: "Grafik", parts: "dua sumbu, satu lingkaran", draw() { plus(); ellipse(500, 350, 210, 210); } },
+  { name: "dua kurva (L)", title: "Grafik", parts: "dua sumbu, dua kurva", draw() { L(); curve((x) => 600 - 420 * (1 - ((x - 380) / 160) ** 2), 220, 540); curve((x) => 560 - 0.9 * (x - 560) + 0.0016 * (x - 560) ** 2, 560, 880); } },
+  { name: "lingkaran", parts: "satu lingkaran", draw() { ellipse(500, 350, 230, 230); } },
+  { name: "elips", parts: "satu elips", draw() { ellipse(500, 350, 360, 170); } },
+  { name: "persegi", parts: "satu persegi", draw() { polygon([[320, 170], [680, 170], [680, 530], [320, 530]]); } },
+  { name: "persegi panjang", parts: "satu persegi panjang", draw() { polygon([[180, 200], [820, 200], [820, 500], [180, 500]]); } },
+  { name: "jajar genjang", parts: "satu jajar genjang", draw() { polygon([[330, 190], [860, 190], [670, 510], [140, 510]]); } },
+  { name: "belah ketupat", parts: "satu belah ketupat", draw() { polygon([[500, 70], [690, 350], [500, 630], [310, 350]]); } },
+  { name: "trapesium", parts: "satu trapesium", draw() { polygon([[350, 180], [650, 180], [850, 520], [150, 520]]); } },
+  { name: "layang-layang", parts: "satu layang-layang", draw() { polygon([[500, 70], [680, 230], [500, 640], [320, 230]]); } },
+  { name: "segitiga sama sisi", parts: "satu segitiga sama sisi", draw() { polygon(regular(3, 500, 390, 280)); } },
+  { name: "segitiga siku-siku", parts: "satu segitiga siku-siku", draw() { polygon([[230, 110], [230, 590], [800, 590]]); } },
+  { name: "segitiga sama kaki", parts: "satu segitiga sama kaki", draw() { polygon([[500, 70], [690, 620], [310, 620]]); } },
+  { name: "segi lima", parts: "satu segi lima", draw() { polygon(regular(5, 500, 370, 290)); } },
+  { name: "segi enam", parts: "satu segi enam", draw() { polygon(regular(6, 500, 350, 290, 0)); } },
+  { name: "bintang", parts: "satu bintang", draw() { polygon(regular(10, 500, 370, 300).map(([x, y], i) => (i % 2 ? [500 + (x - 500) * 0.4, 370 + (y - 370) * 0.4] : [x, y]))); } },
+  { name: "kotak bertulisan", parts: "satu persegi panjang", draw() { polygon([[260, 230], [740, 230], [740, 470], [260, 470]]); write("Mulai", 500, 368, 70); } },
+  { name: "diagram alir", title: "Diagram dengan kotak", parts: "tiga persegi panjang", draw() {
+    [[60, "Mulai"], [280, "Proses"], [500, "Selesai"]].forEach(([y, w]) => { polygon([[360, y], [640, y], [640, y + 140], [360, y + 140]]); write(w, 500, y + 86, 54); });
+    line([500, 205], [500, 275]); line([500, 425], [500, 495]);
+  } },
+  { name: "tulisan saja", text: true, draw() { write("Hukum Newton", 500, 330, 90); write("F = m a", 500, 470, 80); } },
+  { name: "papan tulis kapur", chalk: true, title: "Grafik", parts: "dua sumbu, satu kurva", draw() { L(); curve((x) => 600 - 440 * (1 - ((x - 480) / 220) ** 2), 260, 700); } },
+  { name: "grafik dan bentuk", title: "Grafik", parts: "dua sumbu, satu kurva, satu lingkaran, satu jajar genjang", draw() {
+    L(); curve((x) => 600 - 300 * (1 - ((x - 330) / 110) ** 2), 220, 440); ellipse(330, 180, 90, 80); polygon([[620, 200], [880, 200], [800, 380], [540, 380]]);
+  } },
+  { name: "dua bentuk", title: "Diagram dengan bentuk", parts: "satu lingkaran, satu persegi", draw() { ellipse(280, 350, 170, 170); polygon([[560, 190], [880, 190], [880, 510], [560, 510]]); } },
+  // A tester's paper graph: the reader boxed the ticks as text and the x axis was lost.
+  { name: "sumbu berskala (L)", title: "Grafik", parts: "dua sumbu, satu kurva", draw() { L(); [250, 330, 410, 490, 570].forEach((x, i) => { write("+", x - 14, 614, 44); write(String((i + 1) * 2), x - 12, 660, 36); }); curve((x) => 560 - 380 * Math.sqrt((x - 140) / 740), 140, 880); } },
+];
+window.BOARDS = BOARDS.map(({ name, title = "", parts = "", text = false, blank = false }) => ({ name, title, parts, text, blank }));
+
+function show() {
+  const n = Math.max(0, Math.min(BOARDS.length - 1, Number(location.hash.slice(1)) || 0));
+  svg.replaceChildren();
+  seed = n + 1;
+  document.body.classList.toggle("chalk", !!BOARDS[n].chalk);
+  BOARDS[n].draw();
+  document.title = `${n}: ${BOARDS[n].name}`;
+}
+addEventListener("hashchange", show);
+addEventListener("keydown", (e) => {
+  const n = Number(location.hash.slice(1)) || 0;
+  if (e.key === "ArrowRight" || e.key === " ") location.hash = String(Math.min(BOARDS.length - 1, n + 1));
+  if (e.key === "ArrowLeft") location.hash = String(Math.max(0, n - 1));
+});
+show();
+</script>
+</body>
+</html>

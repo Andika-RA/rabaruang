@@ -1,0 +1,363 @@
+import { CameraView, useCameraPermissions } from "expo-camera";
+import { router } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { Button, colors } from "../components/ui";
+import { boardShape } from "../lib/board";
+import { forget, readPhoto, smallGray, type Reading } from "../lib/read-board";
+import { speak } from "../lib/sound";
+import { getRecognizer } from "../lib/store";
+import { checkFrame, inkChanged, judge, LIMITS, moved, needsReread, settled, type FrameCheck, type FrameState } from "../lib/vision/frame";
+import { BoardView, type Mode } from "./board";
+
+// Before the first reading: guide the camera. After it: watch the board.
+type Aim = FrameState | "membaca" | "tidak terbaca";
+type Watch = "dipantau" | "membaca" | "diperbarui" | "menunggu" | "lepas";
+
+// What the phone says, so a blind student can aim without seeing the screen.
+const AIM: Record<Aim, string> = {
+  kosong: "Arahkan kamera ke papan.",
+  buram: "Gambar buram. Tahan ponsel diam.",
+  goyang: "Tahan ponsel diam.",
+  siap: "Papan terlihat.",
+  membaca: "Papan terlihat. Membaca.",
+  "tidak terbaca": "Tidak ada gambar yang terbaca. Dekatkan atau luruskan ponsel ke papan.",
+};
+const WATCH: Record<Watch, string> = {
+  dipantau: "Papan dipantau.",
+  membaca: "Membaca perubahan papan…",
+  diperbarui: "Papan diperbarui. Tetap dipantau.",
+  menunggu: "Papan berubah. Diperbarui saat jari diangkat.",
+  lepas: "Papan tidak terlihat. Perubahan tidak dipantau. Papan terakhir tetap bisa dijelajahi.",
+};
+const REPEAT_MS = 6000; // repeat an unchanged aiming hint this often
+const CHECK_SIDE = 240; // px, enough to judge sharpness, motion and ink quickly
+const RETRY_MS = 500; // wait after a failed frame before trying again
+// While watching, rest between checks: a photo every second for a whole
+// lecture made testers' phones hot, and a change can wait a few seconds.
+const WATCH_REST_MS = 1000;
+const MAX_FAILURES = 3; // failed frames in a row before the error is shown
+
+// Picks the smallest picture size whose long side is at least 1280 px, so each
+// check is cheap but a reading still has enough detail for handwriting. Only
+// the sensor's own 4:3 shape counts when there is one: on a Galaxy A55, asking
+// for 1280x720 gave 960x720 photos, too small to read an axis name.
+function pickSize(sizes: string[]) {
+  const parsed = sizes
+    .map((s) => ({ s, dims: s.split("x").map(Number) }))
+    .filter(({ dims }) => dims.length === 2 && dims.every((d) => d > 0))
+    .map(({ s, dims }) => ({ s, long: Math.max(dims[0]!, dims[1]!), short: Math.min(dims[0]!, dims[1]!) }))
+    .sort((a, b) => a.long - b.long);
+  const fourThree = parsed.filter((p) => Math.abs(p.long / p.short - 4 / 3) < 0.02);
+  const pool = fourThree.length ? fourThree : parsed;
+  return (pool.find((p) => p.long >= 1280) ?? pool.at(-1))?.s;
+}
+
+export default function Live() {
+  const [permission, requestPermission] = useCameraPermissions();
+  const camera = useRef<CameraView>(null);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [pictureSize, setPictureSize] = useState<string | undefined>();
+  const [aim, setAim] = useState<Aim>("kosong");
+  const [check, setCheck] = useState<FrameCheck | null>(null);
+  const [checks, setChecks] = useState(0);
+  const [error, setError] = useState("");
+
+  // The board being explored updates by itself, but never under the finger: a
+  // newer board waits until the finger lifts.
+  const [reading, setReading] = useState<Reading | null>(null);
+  const [watch, setWatch] = useState<Watch>("dipantau");
+  const current = useRef<Reading | null>(null);
+  const waiting = useRef<Reading | null>(null);
+  const mode = useRef<Mode>("raba");
+  const touching = useRef(false);
+  const applyRef = useRef<(next: Reading) => void>(() => {});
+
+  useEffect(() => {
+    if (permission && !permission.granted && permission.canAskAgain) requestPermission();
+  }, [permission, requestPermission]);
+
+  useEffect(() => {
+    if (!cameraReady) return;
+    let alive = true;
+    let previous: Awaited<ReturnType<typeof smallGray>> | null = null;
+    let steady = 0;
+    let announced = { text: "", at: 0 };
+    let inks: number[] = [];
+    let inkAtRead = 0;
+    // How far the ink's places moved since the last reading, per recent frame.
+    let moves: number[] = [];
+    let placesAtRead: Float32Array = new Float32Array(0);
+    let readAt = 0;
+    let seenAt = Date.now();
+    let watching: Watch = "dipantau";
+    let candidate = ""; // a different board read once, applied when read again
+    // A different board read because the board changed, applied when the next
+    // frame shows the board still as photographed.
+    let pending: Reading | null = null;
+    // A reading keeps its photo on disk to show it. One that is not shown, or
+    // no longer, is deleted: these are photos of a classroom.
+    const drop = (r: Reading | null) => {
+      if (r?.photo) forget(r.photo.uri);
+    };
+
+    // Spoken only outside Sorot: there the microphone would caption it, and the
+    // status is on screen anyway.
+    const announce = (text: string, repeat = false) => {
+      const now = Date.now();
+      if (text === announced.text && (!repeat || now - announced.at < REPEAT_MS)) return;
+      announced = { text, at: now };
+      if (mode.current !== "sorot") speak(text);
+    };
+    const show = (next: Watch) => {
+      if (next === watching) return;
+      watching = next;
+      setWatch(next);
+      if (next === "lepas") announce(WATCH[next]);
+      if (next === "dipantau") announced = { text: "", at: 0 };
+    };
+
+    // One frame: check it, and read the board when it is worth it. A failed
+    // frame must not end the session: the camera restarts when its picture
+    // size is set, and phones drop a capture now and then.
+    const step = async () => {
+      // A finger on the board: no change is applied now anyway, so the camera
+      // rests until it lifts.
+      if (current.current && touching.current) return;
+      const recognize = getRecognizer();
+      if (!recognize) throw new Error("Model baca tulisan belum siap. Kembali dan tunggu sampai siap.");
+      const picture = await camera.current?.takePictureAsync({ quality: 0.8, shutterSound: false });
+      if (!picture) throw new Error("Kamera belum siap.");
+      try {
+        if (!alive) return;
+        const gray = await smallGray(picture.uri, CHECK_SIDE);
+        const frame = checkFrame(gray, previous);
+        const result = judge(frame, steady);
+        previous = gray;
+        steady = result.steady;
+        setCheck(frame);
+        setChecks((n) => n + 1);
+        const now = Date.now();
+
+        if (!current.current) {
+          // Aiming: read as soon as the board is sharp and still.
+          if (result.state !== "siap") {
+            setAim(result.state);
+            announce(AIM[result.state], true);
+            return;
+          }
+          setAim("membaca");
+          announce(AIM.membaca);
+          const first = await readPhoto({ uri: picture.uri, width: picture.width, height: picture.height }, recognize);
+          if (!alive || !first.board.found) drop(first);
+          if (!alive) return;
+          if (!first.board.found) {
+            setAim("tidak terbaca");
+            announce(AIM["tidak terbaca"]);
+            steady = 0;
+            return;
+          }
+          current.current = first;
+          if (__DEV__) console.log("RabaRuang board:", first.board.summary);
+          inks = [frame.ink];
+          inkAtRead = frame.ink;
+          placesAtRead = frame.places;
+          moves = [];
+          readAt = seenAt = Date.now();
+          setReading(first);
+          return;
+        }
+
+        // Watching: the board is out of view only when there is no board or the
+        // picture is blurred. A shaky hand still sees it.
+        if (result.state === "kosong" || result.state === "buram") {
+          if (now - seenAt > LIMITS.lostMs) show("lepas");
+          return;
+        }
+        // Unlike aiming, watching does not wait for a still phone: a hand-held
+        // phone shifts a few pixels every frame (seen on a Galaxy A55: motion
+        // 70-96% for minutes), so a change was never read. A sharp frame is
+        // readable, and a view caught mid-move is not applied: it fails the
+        // still-frame or the two-reading check below.
+        seenAt = now;
+        if (watching === "lepas") show("dipantau");
+        inks = [...inks, frame.ink].slice(-LIMITS.inkFrames);
+        moves = [...moves, moved(frame.places, placesAtRead)].slice(-LIMITS.inkFrames);
+        const inkNow = settled(inks);
+        const changed = inkChanged(inkNow, inkAtRead, settled(moves));
+        // Reading the board again would take as long as the first reading
+        // (seen on a Galaxy A55: 11 s each, so a new board took 30 s). A board
+        // that has not moved since its photo was read the way it is now.
+        if (pending) {
+          const next = pending;
+          pending = null;
+          if (!changed) {
+            candidate = "";
+            return offer(next);
+          }
+          drop(next);
+        }
+        if (touching.current || waiting.current) return;
+        const confirming = candidate !== "" && now - readAt >= LIMITS.rereadMinMs;
+        if (!confirming && !needsReread(changed, now - readAt)) return;
+        const before = watching;
+        show("membaca");
+        const next = await readPhoto({ uri: picture.uri, width: picture.width, height: picture.height }, recognize);
+        if (!alive) return drop(next);
+        // Measured from the photo just read, like the places: the median of
+        // recent frames still holds the board before a change, so the next
+        // still frame would look changed (seen on a Galaxy A55: every new board
+        // was read twice).
+        inks = [frame.ink];
+        inkAtRead = frame.ink;
+        placesAtRead = frame.places;
+        moves = [];
+        readAt = seenAt = Date.now();
+        show(before === "diperbarui" ? "diperbarui" : "dipantau");
+        // Same drawing read again (a drifting hand, a safety re-read): keep the
+        // board the user knows. A different board is applied once it is read
+        // twice in a row, or, when the board looked changed, sooner if the
+        // next frame shows it still: one misread never replaces a good board.
+        // Moire can make a still drawing with little ink look changed (seen on
+        // a Galaxy A55: a thin square's ink share varied 40% between frames);
+        // then the second reading confirms it.
+        const shape = next.board.found ? boardShape(next.board) : "";
+        const known = boardShape(current.current.board);
+        const different = shape !== "" && shape !== known;
+        if (different && shape === candidate) {
+          candidate = "";
+          offer(next);
+        } else if (different && changed) {
+          candidate = shape;
+          pending = next;
+        } else {
+          candidate = different ? shape : "";
+          drop(next);
+        }
+      } finally {
+        forget(picture.uri);
+      }
+    };
+
+    (async () => {
+      let failures = 0;
+      while (alive) {
+        try {
+          await step();
+          failures = 0;
+          setError("");
+          if (current.current) await new Promise((done) => setTimeout(done, WATCH_REST_MS));
+        } catch (e) {
+          failures += 1;
+          if (failures >= MAX_FAILURES) setError(`${String(e)} (gagal ${failures}× berturut-turut, mencoba lagi)`);
+          await new Promise((done) => setTimeout(done, RETRY_MS));
+        }
+      }
+    })();
+
+    // Shown now, or once the finger lifts.
+    const offer = (next: Reading) => {
+      if (touching.current) {
+        waiting.current = next;
+        show("menunggu");
+      } else {
+        applyRef.current(next);
+      }
+    };
+
+    applyRef.current = (next: Reading) => {
+      const old = current.current;
+      current.current = next;
+      if (__DEV__) console.log("RabaRuang board:", next.board.summary);
+      waiting.current = null;
+      setReading(next);
+      show("diperbarui");
+      drop(old);
+    };
+
+    return () => {
+      alive = false;
+      drop(current.current);
+      drop(waiting.current);
+      drop(pending);
+      current.current = null;
+      waiting.current = null;
+    };
+  }, [cameraReady]);
+
+  if (!permission) return null;
+  if (!permission.granted) {
+    return (
+      <View style={styles.page}>
+        <Text style={styles.text}>RabaRuang perlu izin kamera untuk membaca papan. Gambar tidak dikirim ke mana pun.</Text>
+        <Button label="Izinkan kamera" onPress={requestPermission} />
+      </View>
+    );
+  }
+
+  const numbers = check
+    ? `Cek ke-${checks} · tajam ${check.sharpness.toFixed(0)} · tinta ${(check.ink * 100).toFixed(1)}% · gerak ${(check.change * 100).toFixed(0)}%`
+    : "Menyiapkan kamera…";
+
+  // The camera stays mounted in the same place for the whole session: full
+  // screen while aiming, a small preview while the board is explored.
+  return (
+    <View style={styles.fill}>
+      <View style={reading ? styles.bar : styles.fill}>
+        <CameraView
+          ref={camera}
+          style={reading ? styles.preview : styles.fill}
+          facing="back"
+          animateShutter={false}
+          pictureSize={pictureSize}
+          onCameraReady={async () => {
+            const sizes = (await camera.current?.getAvailablePictureSizesAsync()) ?? [];
+            setPictureSize(pickSize(sizes));
+            setCameraReady(true);
+          }}
+          accessible
+          accessibilityLabel={reading ? WATCH[watch] : AIM[aim]}
+        />
+        {reading ? (
+          <View style={styles.status} accessibilityLiveRegion="polite">
+            <Text style={[styles.watch, watch === "lepas" && styles.bad]}>{WATCH[watch]}</Text>
+            {error ? <Text style={[styles.numbers, styles.bad]}>{error}</Text> : null}
+          </View>
+        ) : null}
+      </View>
+
+      {reading ? (
+        <BoardView
+          reading={reading}
+          onMode={(m) => (mode.current = m)}
+          onTouching={(t) => {
+            touching.current = t;
+            if (!t && waiting.current) applyRef.current(waiting.current);
+          }}
+          footer={<Text style={styles.numbers}>{numbers}</Text>}
+        />
+      ) : (
+        <View style={styles.panel}>
+          <Text style={styles.state}>{AIM[aim]}</Text>
+          <Text style={styles.numbers}>{numbers}</Text>
+          {error ? <Text style={[styles.numbers, styles.bad]}>{error}</Text> : null}
+          <Button label="Batal" onPress={() => router.back()} quiet />
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  page: { flex: 1, padding: 16, gap: 16, backgroundColor: colors.page },
+  text: { fontSize: 18, color: colors.ink, lineHeight: 26 },
+  panel: { position: "absolute", left: 0, right: 0, bottom: 0, padding: 16, gap: 8, backgroundColor: "rgba(255,255,255,0.94)" },
+  state: { fontSize: 22, fontWeight: "700", color: colors.ink },
+  bar: { flexDirection: "row", gap: 12, padding: 12, paddingBottom: 0, backgroundColor: colors.page },
+  preview: { width: 72, height: 96, borderRadius: 8, overflow: "hidden" },
+  status: { flex: 1, gap: 8, justifyContent: "center" },
+  watch: { fontSize: 16, fontWeight: "700", color: colors.ink },
+  numbers: { fontSize: 14, color: colors.muted },
+  bad: { color: colors.danger },
+});

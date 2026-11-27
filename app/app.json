@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "RabaRuang Uji",
+    "slug": "rabaruang-uji",
+    "scheme": "rabaruang",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.rabaruang.uji",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      ["expo-camera", { "cameraPermission": "RabaRuang memakai kamera untuk membaca papan. Gambar diproses di ponsel dan tidak disimpan." }],
+      ["expo-build-properties", { "android": { "minSdkVersion": 26 } }],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "RabaRuang memakai kamera untuk memotret papan. Foto diproses di ponsel.",
+          "photosPermission": "RabaRuang membuka foto papan yang kamu pilih."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "RabaRuang mendengarkan dosen untuk takarir. Suara diproses di ponsel.",
+          "speechRecognitionPermission": "RabaRuang membuat takarir di ponsel.",
+          "androidSpeechServicePackages": ["com.google.android.as", "com.google.android.googlequicksearchbox"]
+        }
+      ],
+      [
+        "react-native-audio-api",
+        {
+          "iosBackgroundMode": false,
+          "androidPermissions": [],
+          "androidForegroundService": false,
+          "enableFFmpeg": false
+        }
+      ]
+    ]
+  }
+}
