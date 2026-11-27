@@ -1,18 +1,43 @@
 // The board drawn from what the phone read: grid, axes, curves with a blue glow,
 // labelled points, unsure labels as amber dashed boxes, and the teal point
 // under the finger. Matches the Figma "RabaCanvas" component.
+// A newly read board draws itself: the lines trace in, then the labels fade
+// in, so a sighted helper sees the phone has read it. Visual only; TalkBack
+// reads the native layer above.
 
-import { memo } from "react";
+import { memo, useEffect, type ComponentProps } from "react";
 import { View } from "react-native";
+import Animated, { interpolate, useAnimatedProps, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import Svg, { Circle, G, Line, Polygon, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import type { BoardElement, Point, View as BoardView } from "../lib/board";
+import { easeOut, useLessMotion } from "./motion";
 import { font, t } from "./theme";
 
+const AnimatedPolyline = Animated.createAnimatedComponent(Polyline);
+const AnimatedG = Animated.createAnimatedComponent(G);
+const DRAW_MS = 700; // the board's one big moment; labels finish by the end
+
 const pts = (points: Point[]) => points.map((p) => `${p.x},${p.y}`).join(" ");
+const length = (points: Point[]) => Math.max(1, points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - points[i]!.x, p.y - points[i]!.y), 0));
+
+// A polyline that traces in as the drawing progresses from 0 to 1.
+function DrawnLine({ points, drawn, ...rest }: { points: Point[]; drawn: SharedValue<number> } & Omit<ComponentProps<typeof Polyline>, "points">) {
+  const len = length(points);
+  const props = useAnimatedProps(() => ({ strokeDashoffset: len * (1 - drawn.get()) }));
+  return <AnimatedPolyline points={pts(points)} strokeDasharray={[len, len]} animatedProps={props} {...rest} />;
+}
 
 // Memoised: the drawing only changes with the board, not with the finger.
 export const RabaCanvas = memo(function RabaCanvas(props: { view: BoardView; width: number; height: number; finger?: Point | null; ring?: BoardElement | null }) {
   const { view, width, height, finger, ring } = props;
+  const less = useLessMotion();
+  const drawn = useSharedValue(less ? 1 : 0);
+  useEffect(() => {
+    if (less) return drawn.set(1);
+    drawn.set(0);
+    drawn.set(withTiming(1, { duration: DRAW_MS, easing: easeOut }));
+  }, [view, less, drawn]);
+  const labels = useAnimatedProps(() => ({ opacity: interpolate(drawn.get(), [0.45, 1], [0, 1], "clamp") }));
   const step = Math.max(28, Math.round(width / 9));
   const cols = Math.ceil(width / step);
   const rows = Math.ceil(height / step);
@@ -28,17 +53,18 @@ export const RabaCanvas = memo(function RabaCanvas(props: { view: BoardView; wid
       </G>
 
       {view.lines.map((line) => {
-        const p = pts(line.points);
+        const p = line.points;
         const on = ring?.id === line.source.id;
-        if (line.source.role === "axis") return <Polyline key={line.source.id} points={p} fill="none" stroke={on ? t.point : t.graphAxis} strokeWidth={on ? 4 : 2.5} strokeLinecap="round" strokeLinejoin="round" />;
+        if (line.source.role === "axis") return <DrawnLine key={line.source.id} points={p} drawn={drawn} fill="none" stroke={on ? t.point : t.graphAxis} strokeWidth={on ? 4 : 2.5} strokeLinecap="round" strokeLinejoin="round" />;
         return (
           <G key={line.source.id}>
-            <Polyline points={p} fill="none" stroke={on ? "rgba(20,184,166,0.35)" : t.graphGlow} strokeWidth={14} strokeLinecap="round" strokeLinejoin="round" />
-            <Polyline points={p} fill="none" stroke={on ? t.point : t.graphCurve} strokeWidth={line.source.role === "curve" ? 5 : 3.5} strokeLinecap="round" strokeLinejoin="round" />
+            <DrawnLine points={p} drawn={drawn} fill="none" stroke={on ? "rgba(20,184,166,0.35)" : t.graphGlow} strokeWidth={14} strokeLinecap="round" strokeLinejoin="round" />
+            <DrawnLine points={p} drawn={drawn} fill="none" stroke={on ? t.point : t.graphCurve} strokeWidth={line.source.role === "curve" ? 5 : 3.5} strokeLinecap="round" strokeLinejoin="round" />
           </G>
         );
       })}
 
+      <AnimatedG animatedProps={labels}>
       {view.marks.map((mark) => {
         const m = mark.source;
         if (mark.outline) return <Polygon key={m.id} points={pts(mark.outline)} fill="none" stroke={t.graphCurve} strokeWidth={3} strokeLinejoin="round" />;
@@ -67,6 +93,7 @@ export const RabaCanvas = memo(function RabaCanvas(props: { view: BoardView; wid
           </G>
         );
       })}
+      </AnimatedG>
 
       {finger ? (
         <G>

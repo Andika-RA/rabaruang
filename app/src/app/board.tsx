@@ -1,7 +1,8 @@
 import { router } from "expo-router";
 import { useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, PixelRatio, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
+import { AccessibilityInfo, PixelRatio, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RabaTouchView } from "../../modules/raba-touch";
 import { BOARD_WORDS, findPhrase, fixCaption, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardElement, type Point } from "../lib/board";
@@ -12,8 +13,9 @@ import type { Reading } from "../lib/read-board";
 import { buzz, playTone, restTone, say, speak, stopTone } from "../lib/sound";
 import { getReading } from "../lib/store";
 import { BoardPhoto } from "../ui/BoardPhoto";
-import { Button, Chip, ReadoutCard, TopBar } from "../ui/components";
+import { Button, Chip, Press, ReadoutCard, TopBar } from "../ui/components";
 import { Icon } from "../ui/icons";
+import { appear, rise, sink } from "../ui/motion";
 import { FingerPoint, RabaCanvas } from "../ui/RabaCanvas";
 import { t, type, themed } from "../ui/theme";
 
@@ -144,19 +146,21 @@ export function BoardView(props: {
         ) : null}
       </View>
 
+      {/* The two bottom panels trade places: the new-board card rises in and
+          sinks away when answered. */}
       {mode === "raba" && pending ? (
-        <View style={styles().bottom}>
+        <Animated.View key="pending" entering={rise} exiting={sink} style={styles().bottom}>
           <ReadoutCard tone="teal" icon="retake" kicker="Papan berubah" value="Ada papan baru" detail="Papan ini tetap sampai kamu memuat yang baru." />
           <View style={styles().row}>
             <Button type="secondary" label="Nanti" onPress={pending.onLater} />
             <Button type="primary" label="Muat papan baru" icon="retake" onPress={pending.onLoad} style={{ flex: 1 }} />
           </View>
-        </View>
+        </Animated.View>
       ) : mode === "raba" ? (
-        <View style={styles().bottom}>
+        <Animated.View key="readout" entering={appear} style={styles().bottom}>
           <Readout element={shown} kicker={focused && screenReader ? "Fokus TalkBack" : "Di bawah jari"} />
           <Button type="primary" label="Ringkasan" icon="summary" onPress={summary} />
-        </View>
+        </Animated.View>
       ) : (
         <SorotPanel reading={reading} onActive={setActive} />
       )}
@@ -322,7 +326,9 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
   return (
     <View style={s.bottom}>
       {error ? (
-        <ReadoutCard tone="danger" icon="warning" kicker="Takarir berhenti" value="Mikrofon berhenti" detail={error} />
+        <Animated.View entering={appear}>
+          <ReadoutCard tone="danger" icon="warning" kicker="Takarir berhenti" value="Mikrofon berhenti" detail={error} />
+        </Animated.View>
       ) : (
         <View>
           {/* About three lines show; drag down to read back. The view stays
@@ -355,7 +361,9 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
             {!log.lines.length && !log.interim ? <Text style={[type.lead, { color: t.text3 }]}>{listening ? "Mendengarkan…" : "Takarir muncul di sini."}</Text> : null}
           </ScrollView>
           {!log.pinned ? (
-            <Pressable
+            <Press
+              entering={rise}
+              exiting={sink}
               accessibilityRole="button"
               onPress={() => {
                 dispatch({ type: "back-to-live" });
@@ -364,7 +372,7 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
               style={s.pill}
             >
               <Text style={[type.label, { color: t.onPrimary, fontSize: 14 }]}>{log.unseen ? `Kembali ke live · ${log.unseen} baris baru` : "Kembali ke live"}</Text>
-            </Pressable>
+            </Press>
           ) : null}
         </View>
       )}

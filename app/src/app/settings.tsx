@@ -1,12 +1,14 @@
 import Constants from "expo-constants";
 import { router } from "expo-router";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Prefs } from "../lib/prefs";
 import { setPrefs, usePrefs } from "../lib/use-prefs";
-import { Toggle as Switch, TopBar } from "../ui/components";
+import { Press, Toggle as Switch, TopBar } from "../ui/components";
 import { Icon, type IconName } from "../ui/icons";
+import { EASE_IN_OUT, useLessMotion } from "../ui/motion";
 import { t, themed, type } from "../ui/theme";
 
 export default function Settings() {
@@ -90,12 +92,23 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   const s = styles();
+  const less = useLessMotion();
+  // The light pill slides to the picked option (equal widths, so one measure).
+  const [inner, setInner] = useState(0);
+  const width = inner / options.length;
+  const index = Math.max(0, options.findIndex(([v]) => v === value));
   return (
-    <View style={s.segmented} accessibilityRole="radiogroup" accessibilityLabel={label}>
+    <View style={s.segmented} accessibilityRole="radiogroup" accessibilityLabel={label} onLayout={(e) => setInner(e.nativeEvent.layout.width - 8)}>
+      {inner ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[s.pill, { width, transform: [{ translateX: index * width }], transitionProperty: "transform", transitionDuration: less ? 0 : 250, transitionTimingFunction: EASE_IN_OUT }]}
+        />
+      ) : null}
       {options.map(([v, text]) => {
         const on = v === value;
         return (
-          <Pressable key={v} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => onChange(v)} style={[s.segment, on && s.segmentOn]}>
+          <Pressable key={v} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => onChange(v)} style={[s.segment, on && !inner && s.segmentOn]}>
             <Text style={[type.label, { fontSize: 14, color: on ? t.text1 : t.text3 }]}>{text}</Text>
           </Pressable>
         );
@@ -118,19 +131,19 @@ function Toggle(props: { icon: IconName; label: string; value: boolean; onChange
 function Row(props: { icon: IconName; label: string; onPress: () => void }) {
   const s = styles();
   return (
-    <Pressable accessibilityRole="button" onPress={props.onPress} style={[s.list, s.row]}>
+    <Press accessibilityRole="button" onPress={props.onPress} style={[s.list, s.row]}>
       <Icon name={props.icon} color={t.text1} />
       <Text style={[type.label, { color: t.text1, flex: 1, fontSize: 15 }]}>{props.label}</Text>
       <Icon name="chevron" color={t.text4} />
-    </Pressable>
+    </Press>
   );
 }
 
 function Step({ sign, label, onPress }: { sign: string; label: string; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles().step}>
+    <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles().step}>
       <Text style={[type.title, { color: t.text1, fontSize: 24 }]}>{sign}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -148,6 +161,7 @@ const styles = themed(() =>
     segmented: { flexDirection: "row", padding: 3, borderRadius: 12, borderWidth: 1, borderColor: t.line, backgroundColor: t.fill },
     segment: { flex: 1, minHeight: 44, borderRadius: 9, alignItems: "center", justifyContent: "center" },
     segmentOn: { backgroundColor: t.surface, borderWidth: 1, borderColor: t.lineStrong },
+    pill: { position: "absolute", left: 3, top: 3, bottom: 3, borderRadius: 9, backgroundColor: t.surface, borderWidth: 1, borderColor: t.lineStrong },
     version: { alignItems: "center", paddingVertical: 12 },
   }),
 );

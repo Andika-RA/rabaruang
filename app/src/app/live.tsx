@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, Linking, StyleSheet, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { boardShape, isNewBoard } from "../lib/board";
@@ -11,6 +12,7 @@ import { speak } from "../lib/sound";
 import { getRecognizer, setNumbers, setReading as keepReading } from "../lib/store";
 import { checkFrame, inkChanged, judge, LIMITS, moved, needsReread, settled, type FrameCheck, type FrameState } from "../lib/vision/frame";
 import { Button, CameraStatus, Chip, IconButton } from "../ui/components";
+import { appear, EASE_OUT, useLessMotion } from "../ui/motion";
 import { t, type, themed } from "../ui/theme";
 import { BoardView, type Mode } from "./board";
 
@@ -407,7 +409,8 @@ export default function Live() {
       </View>
 
       {reading ? (
-        <View style={StyleSheet.absoluteFill}>
+        // The board fades in over the camera, then draws itself.
+        <Animated.View entering={appear} style={StyleSheet.absoluteFill}>
           <BoardView
             reading={reading}
             mode={startMode}
@@ -419,7 +422,7 @@ export default function Live() {
               if (!touching && waiting.current && !newBoard) showNewBoard(waiting.current);
             }}
           />
-        </View>
+        </Animated.View>
       ) : (
         <View style={[StyleSheet.absoluteFill, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
           {/* The camera picture is always dark-framed, whatever the theme. */}
@@ -445,10 +448,17 @@ export default function Live() {
   );
 }
 
-// Corner guides: white while searching, teal once a board is found.
+// Corner guides: white while searching, teal once a board is found, when they
+// also close in a little, like a camera locking focus.
 function FrameGuide({ found }: { found: boolean }) {
+  const less = useLessMotion();
   return (
-    <View style={styles().guide} pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+    <Animated.View
+      style={[styles().guide, { transform: [{ scale: found || less ? 1 : 1.04 }], transitionProperty: "transform", transitionDuration: 260, transitionTimingFunction: EASE_OUT }]}
+      pointerEvents="none"
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+    >
       <Svg width="100%" height="100%" viewBox="0 0 324 290" preserveAspectRatio="none">
         <Path
           d="M4 36V4h32M288 4h32v32M320 254v32h-32M36 286H4v-32"
@@ -460,7 +470,7 @@ function FrameGuide({ found }: { found: boolean }) {
           fill="none"
         />
       </Svg>
-    </View>
+    </Animated.View>
   );
 }
 

@@ -1,16 +1,21 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { AccessibilityInfo, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import Animated, { FadeInRight } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Rect, Text as SvgText } from "react-native-svg";
 import { project, SAMPLE_GRAPH } from "../lib/board";
 import { setPrefs } from "../lib/use-prefs";
 import { Button } from "../ui/components";
+import { EASE_IN_OUT, easeOut, useLessMotion } from "../ui/motion";
 import { RabaCanvas } from "../ui/RabaCanvas";
 import { font, t, themed, type } from "../ui/theme";
 
 // Learning by touch takes longer than by sight (research: about 4x), so Raba
 // opens with three short steps the first time.
+// Each step slides in from the right, the way the steps move forward.
+const NEXT = FadeInRight.duration(260).easing(easeOut);
+
 const STEPS = [
   { title: "Geser jari di atas gambar", body: "Jari di atas kurva terasa bergetar, dan label diucapkan saat jari berhenti." },
   { title: "Nada tinggi = kurva tinggi", body: "Makin tinggi kurva di bawah jari, makin tinggi nadanya. Di area kosong nada berhenti." },
@@ -22,6 +27,7 @@ export default function Tutorial() {
   const params = useLocalSearchParams<{ next?: string }>();
   const window = useWindowDimensions();
   const [step, setStep] = useState(0);
+  const less = useLessMotion();
   const s = styles();
   const width = window.width - 32;
   const height = Math.round(width * 0.75);
@@ -36,7 +42,7 @@ export default function Tutorial() {
     AccessibilityInfo.announceForAccessibility(`Langkah ${next + 1} dari 3. ${STEPS[next]!.title}. ${STEPS[next]!.body}`);
   };
 
-  const view = project(SAMPLE_GRAPH, width, height);
+  const view = useMemo(() => project(SAMPLE_GRAPH, width, height), [width, height]);
   const b = view.marks.find((m) => m.source.id === "b")!;
   return (
     <View style={[s.page, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 24 }]}>
@@ -45,18 +51,20 @@ export default function Tutorial() {
       </View>
       {/* Scrolls at large text sizes; the button below always stays on screen. */}
       <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 12 }}>
-      <View style={[s.art, { width, height }]} accessible={false} importantForAccessibility="no-hide-descendants">
+      <Animated.View key={`art${step}`} entering={NEXT} style={[s.art, { width, height }]} accessible={false} importantForAccessibility="no-hide-descendants">
         {step === 1 ? <Pitch width={width} height={height} /> : <RabaCanvas view={view} width={width} height={height} finger={step === 0 ? { x: b.x, y: b.y } : null} ring={step === 2 ? b.source : null} />}
-      </View>
+      </Animated.View>
       <View style={s.dots}>
         {STEPS.map((_, i) => (
-          <View key={i} style={[s.dot, i === step && s.dotOn]} />
+          <Animated.View key={i} style={[s.dot, i === step && s.dotOn, { transitionProperty: ["width", "backgroundColor"], transitionDuration: less ? 0 : 250, transitionTimingFunction: EASE_IN_OUT }]} />
         ))}
       </View>
-      <Text style={[type.heading, { color: t.text1 }]} accessibilityRole="header">
-        {STEPS[step]!.title}
-      </Text>
-      <Text style={[type.lead, { color: t.text2 }]}>{STEPS[step]!.body}</Text>
+      <Animated.View key={`text${step}`} entering={NEXT.delay(40)} style={{ gap: 12 }}>
+        <Text style={[type.heading, { color: t.text1 }]} accessibilityRole="header">
+          {STEPS[step]!.title}
+        </Text>
+        <Text style={[type.lead, { color: t.text2 }]}>{STEPS[step]!.body}</Text>
+      </Animated.View>
       </ScrollView>
       <Button type="primary" label={step < 2 ? "Lanjut" : "Mulai"} trailing="arrow" onPress={() => (step < 2 ? go(step + 1) : finish())} />
     </View>

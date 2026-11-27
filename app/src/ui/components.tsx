@@ -1,10 +1,37 @@
 // Core components, matching the Figma "Design system" page. Sizes follow the
 // research: 52 dp buttons, 44 dp icon buttons with a 48 dp hit area.
 
-import { useEffect, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import Animated, { type CSSTransitionProperties } from "react-native-reanimated";
 import { Icon, type IconName } from "./icons";
+import { appear, EASE_IN_OUT, EASE_OUT, useLessMotion } from "./motion";
 import { GLASS, t, themed, tokens, type } from "./theme";
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+// Every pressable dips to 97% while held, in 120 ms, so a press feels physical
+// the moment the finger lands. Still when the system asks for less motion.
+type Layout = Pick<ComponentProps<typeof Animated.View>, "entering" | "exiting">;
+export function Press({ style, onPressIn, onPressOut, ...props }: Omit<PressableProps, "style"> & Layout & { style?: StyleProp<ViewStyle> }) {
+  const [down, setDown] = useState(false);
+  const less = useLessMotion();
+  return (
+    <AnimatedPressable
+      pressRetentionOffset={16}
+      {...props}
+      onPressIn={(e) => {
+        setDown(true);
+        onPressIn?.(e);
+      }}
+      onPressOut={(e) => {
+        setDown(false);
+        onPressOut?.(e);
+      }}
+      style={[style, { transform: [{ scale: down && !less ? 0.97 : 1 }], transitionProperty: "transform", transitionDuration: 120, transitionTimingFunction: EASE_OUT }]}
+    />
+  );
+}
 
 const BUTTON = themed(() => ({
   primary: { bg: t.primary, ring: t.primaryRing, text: t.onPrimary },
@@ -25,27 +52,20 @@ export function Button(props: {
 }) {
   const c = BUTTON()[props.type];
   return (
-    <Pressable
+    <Press
       accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: !!props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}
-      style={({ pressed }) => [
-        styles().button,
-        { backgroundColor: c.bg, borderColor: c.ring },
-        props.type === "primary" && styles().primary,
-        pressed && styles().pressed,
-        props.disabled && styles().disabled,
-        props.style,
-      ]}
+      style={[styles().button, { backgroundColor: c.bg, borderColor: c.ring }, props.type === "primary" && styles().primary, props.disabled && styles().disabled, props.style]}
     >
       {props.icon ? <Icon name={props.icon} color={c.text} /> : null}
       <Text style={[type.label, { color: c.text, textAlign: "center", flexShrink: 1 }]} numberOfLines={2}>
         {props.label}
       </Text>
       {props.trailing ? <Icon name={props.trailing} size={18} color={c.text} /> : null}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -70,41 +90,28 @@ function glass(solid: boolean): ViewStyle {
 export function IconButton(props: { icon: IconName; label: string; onPress: () => void; onCamera?: boolean }) {
   const solid = useHighContrast();
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={props.label}
-      hitSlop={2}
-      onPress={props.onPress}
-      style={({ pressed }) => [styles().iconButton, props.onCamera && glass(solid), pressed && styles().pressed]}
-    >
+    <Press accessibilityRole="button" accessibilityLabel={props.label} hitSlop={2} onPress={props.onPress} style={[styles().iconButton, props.onCamera && glass(solid)]}>
       <Icon name={props.icon} color={props.onCamera ? tokens.dark.text1 : t.text1} />
-    </Pressable>
+    </Press>
   );
 }
 
 // One ping every 2 s while something runs; still when the system asks for less motion.
+const PING = {
+  "0%": { opacity: 0.7, transform: [{ scale: 1 }] },
+  "80%": { opacity: 0, transform: [{ scale: 2.6 }] },
+  "100%": { opacity: 0, transform: [{ scale: 2.6 }] },
+};
 function Pulse({ size = 10 }: { size?: number }) {
-  const [ring] = useState(() => new Animated.Value(0));
-  const [still, setStill] = useState(true);
-  useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => setStill(reduce));
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setStill);
-    return () => sub.remove();
-  }, []);
-  useEffect(() => {
-    if (still) return;
-    const loop = Animated.loop(Animated.timing(ring, { toValue: 1, duration: 2000, easing: Easing.out(Easing.cubic), useNativeDriver: true }));
-    loop.start();
-    return () => loop.stop();
-  }, [still, ring]);
+  const less = useLessMotion();
   return (
     <View style={{ width: size, height: size }}>
-      {still ? null : (
+      {less ? null : (
         <Animated.View
           style={[
             styles().ping,
             { width: size, height: size, borderRadius: size },
-            { opacity: ring.interpolate({ inputRange: [0, 0.8, 1], outputRange: [0.7, 0, 0] }), transform: [{ scale: ring.interpolate({ inputRange: [0, 0.8, 1], outputRange: [1, 2.6, 2.6] }) }] },
+            { animationName: PING, animationDuration: 2000, animationIterationCount: "infinite", animationTimingFunction: EASE_OUT },
           ]}
         />
       )}
@@ -147,10 +154,11 @@ export function Chip(props: { kind: ChipKind; label: string; icon?: IconName }) 
   return (
     // Not a live region: status changes are announced once by the screen, so a
     // background re-read never interrupts a student exploring the board.
-    <View
+    <Animated.View
       accessible
       accessibilityLabel={props.label}
-      style={[styles().chip, { backgroundColor: c.bg, borderColor: c.ring }, props.kind === "neutral" && glass(solid)]}
+      // A new state shades in, and its label fades in, so the change is seen.
+      style={[styles().chip, { backgroundColor: c.bg, borderColor: c.ring }, props.kind === "neutral" && glass(solid), CHIP_FADE]}
     >
       {props.icon ? (
         <Icon name={props.icon} size={15} color={CHIP_ICON()[props.kind] ?? c.text} />
@@ -159,12 +167,13 @@ export function Chip(props: { kind: ChipKind; label: string; icon?: IconName }) 
       ) : (
         <Point grey={props.kind === "off"} />
       )}
-      <Text style={[type.chip, { color: c.text }]} numberOfLines={1}>
+      <Animated.Text key={props.label} entering={appear} style={[type.chip, { color: c.text }]} numberOfLines={1}>
         {props.label}
-      </Text>
-    </View>
+      </Animated.Text>
+    </Animated.View>
   );
 }
+const CHIP_FADE: CSSTransitionProperties = { transitionProperty: ["backgroundColor", "borderColor"], transitionDuration: 200, transitionTimingFunction: EASE_OUT };
 
 export function TopBar(props: { title: string; subtitle?: string; chip?: ReactNode; onBack: () => void }) {
   return (
@@ -232,28 +241,14 @@ export function CameraStatus(props: { tone: "active" | "hint" | "warn"; kicker: 
   );
 }
 
-// Indeterminate bar: reading reports no progress, so none is faked.
+// Indeterminate bar: reading reports no progress, so none is faked. A still
+// bar when the system asks for less motion.
+const SWEEP = { from: { transform: [{ translateX: "-100%" }] }, to: { transform: [{ translateX: "286%" }] } }; // the bar is 35% of the track
 function Busy() {
-  const [x] = useState(() => new Animated.Value(0.3));
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    // Static (a still bar) when the system asks for less motion.
-    let loop: Animated.CompositeAnimation | null = null;
-    let cancelled = false;
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (cancelled || reduce) return;
-      x.setValue(0); // slide in from the left, not from the still position
-      loop = Animated.loop(Animated.timing(x, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));
-      loop.start();
-    });
-    return () => {
-      cancelled = true;
-      loop?.stop();
-    };
-  }, [x]);
+  const less = useLessMotion();
   return (
-    <View style={styles().track} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      <Animated.View style={[styles().bar, { width: width * 0.35, transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [-width * 0.35, width] }) }] }]} />
+    <View style={styles().track}>
+      <Animated.View style={[styles().bar, less ? null : { animationName: SWEEP, animationDuration: 1400, animationIterationCount: "infinite", animationTimingFunction: EASE_IN_OUT }]} />
     </View>
   );
 }
@@ -265,37 +260,27 @@ export function Card(props: { children: ReactNode; style?: StyleProp<ViewStyle> 
 // On/off switch drawn in the app's own style (Android's Material switch
 // looked foreign). Announced as a switch with its state.
 export function Toggle(props: { value: boolean; label: string; onChange: (value: boolean) => void }) {
-  const [x] = useState(() => new Animated.Value(props.value ? 1 : 0));
-  useEffect(() => {
-    let cancelled = false;
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (cancelled) return;
-      if (reduce) x.setValue(props.value ? 1 : 0);
-      else Animated.timing(x, { toValue: props.value ? 1 : 0, duration: 180, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [props.value, x]);
+  const less = useLessMotion();
+  const move = { transitionProperty: "transform", transitionDuration: less ? 0 : 180, transitionTimingFunction: EASE_OUT } as const;
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="switch"
       accessibilityLabel={props.label}
       accessibilityState={{ checked: props.value }}
       hitSlop={8}
       onPress={() => props.onChange(!props.value)}
-      style={[styles().toggle, { backgroundColor: props.value ? t.primary : t.lineStrong, borderColor: props.value ? t.primaryRing : t.line }]}
+      style={[styles().toggle, { backgroundColor: props.value ? t.primary : t.lineStrong, borderColor: props.value ? t.primaryRing : t.line }, TRACK_FADE]}
     >
-      <Animated.View style={[styles().knob, { transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, 20] }) }] }]} />
-    </Pressable>
+      <Animated.View style={[styles().knob, { transform: [{ translateX: props.value ? 20 : 0 }] }, move]} />
+    </AnimatedPressable>
   );
 }
+const TRACK_FADE: CSSTransitionProperties = { transitionProperty: ["backgroundColor", "borderColor"], transitionDuration: 180, transitionTimingFunction: EASE_OUT };
 
 const styles = themed(() =>
   StyleSheet.create({
   button: { minHeight: 52, paddingVertical: 8, borderRadius: 14, borderWidth: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16 },
   primary: { shadowColor: t.primary, shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
-  pressed: { transform: [{ scale: 0.97 }] },
   disabled: { opacity: 0.5 },
   iconButton: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: t.lineStrong, backgroundColor: t.fill, alignItems: "center", justifyContent: "center" },
   ping: { position: "absolute", borderWidth: 1.5, borderColor: "#2DD4BF" },
@@ -305,7 +290,7 @@ const styles = themed(() =>
   cameraCard: { paddingVertical: 16, borderRadius: 20 },
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   track: { height: 6, borderRadius: 9, backgroundColor: "rgba(255,255,255,0.1)", overflow: "hidden", marginTop: 14, marginBottom: 10 },
-  bar: { height: 6, borderRadius: 9, backgroundColor: t.point },
+  bar: { width: "35%", height: 6, borderRadius: 9, backgroundColor: t.point },
     toggle: { width: 52, height: 32, borderRadius: 999, borderWidth: 1, padding: 3, justifyContent: "center" },
     knob: { width: 24, height: 24, borderRadius: 999, backgroundColor: "#FFFFFF", shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
   }),
