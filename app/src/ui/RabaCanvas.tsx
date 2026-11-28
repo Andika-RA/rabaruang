@@ -18,6 +18,8 @@ const AnimatedG = Animated.createAnimatedComponent(G);
 const DRAW_MS = 700; // the board's one big moment; labels finish by the end
 
 const pts = (points: Point[]) => points.map((p) => `${p.x},${p.y}`).join(" ");
+// Keeps a box of the given half size inside 0..max, with a small margin.
+const inside = (v: number, half: number, max: number) => Math.min(Math.max(v, half + 6), max - half - 6);
 const length = (points: Point[]) => Math.max(1, points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - points[i]!.x, p.y - points[i]!.y), 0));
 
 // A polyline that traces in as the drawing progresses from 0 to 1.
@@ -71,10 +73,12 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
         if (mark.outline) return <Polygon key={m.id} points={pts(mark.outline)} fill="none" stroke={t.graphCurve} strokeWidth={3} strokeLinejoin="round" />;
         if (m.uncertain) {
           const w = Math.max(34, Math.min(mark.w, 120));
+          const x = inside(mark.x, w / 2, width);
+          const y = inside(mark.y, 13, height);
           return (
             <G key={m.id}>
-              <Rect x={mark.x - w / 2} y={mark.y - 13} width={w} height={26} rx={7} fill="rgba(245,158,11,0.16)" stroke={t.warn} strokeWidth={1.5} strokeDasharray="4 3" />
-              <SvgText x={mark.x} y={mark.y + 5.5} fill={t.warnText} fontSize={16} fontWeight="700" fontFamily={font.read} textAnchor="middle">
+              <Rect x={x - w / 2} y={y - 13} width={w} height={26} rx={7} fill="rgba(245,158,11,0.16)" stroke={t.warn} strokeWidth={1.5} strokeDasharray="4 3" />
+              <SvgText x={x} y={y + 5.5} fill={t.warnText} fontSize={16} fontWeight="700" fontFamily={font.read} textAnchor="middle">
                 ?
               </SvgText>
             </G>
@@ -83,12 +87,14 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
         const label = m.label.length > 14 ? `${m.label.slice(0, 13)}…` : m.label;
         const w = Math.max(28, label.length * 9 + 14);
         const point = m.kind === "point";
-        const ly = point ? mark.y - 26 : mark.y;
+        // A point's label sits above it, or below it when the top edge is too close.
+        const lx = inside(mark.x, w / 2, width);
+        const ly = inside(point ? (mark.y - 38 < 6 ? mark.y + 26 : mark.y - 26) : mark.y, 12, height);
         return (
           <G key={m.id}>
             {point ? <Circle cx={mark.x} cy={mark.y} r={5} fill={t.text1} /> : null}
-            <Rect x={mark.x - w / 2} y={ly - 12} width={w} height={24} rx={7} fill={t.labelBg} stroke={ring?.id === m.id ? t.point : t.labelRing} strokeWidth={ring?.id === m.id ? 2 : 1} />
-            <SvgText x={mark.x} y={ly + 5} fill={t.text1} fontSize={15} fontWeight="700" fontFamily={font.read} textAnchor="middle">
+            <Rect x={lx - w / 2} y={ly - 12} width={w} height={24} rx={7} fill={t.labelBg} stroke={ring?.id === m.id ? t.point : t.labelRing} strokeWidth={ring?.id === m.id ? 2 : 1} />
+            <SvgText x={lx} y={ly + 5} fill={t.text1} fontSize={15} fontWeight="700" fontFamily={font.read} textAnchor="middle">
               {label}
             </SvgText>
           </G>
