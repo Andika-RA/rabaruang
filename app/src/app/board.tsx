@@ -5,7 +5,7 @@ import { AccessibilityInfo, PixelRatio, ScrollView, StyleSheet, Text, useWindowD
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RabaTouchView } from "../../modules/raba-touch";
-import { BOARD_WORDS, findPhrase, fitProject, fixCaption, formatCoordinate, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardCalibration, type BoardElement, type FittedView, type Point } from "../lib/board";
+import { BOARD_WORDS, findPhrase, fitProject, fixCaption, formatCoordinate, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardAnalysis, type BoardCalibration, type BoardElement, type FittedView, type Point } from "../lib/board";
 import { checkOffline, startCaptions, stopCaptions, type Offline } from "../lib/captions";
 import { captionLog, EMPTY_LOG, type CaptionLine } from "../lib/captions-log";
 import { getPrefs, usePrefs } from "../lib/use-prefs";
@@ -124,7 +124,7 @@ export function BoardView(props: {
           mode === "raba" ? (
             <View style={[styles().canvas, size]}>
               {/* The drawing stays put while the finger moves; only the point is redrawn. */}
-              <RabaCanvas board={reading.board} view={rabaView} width={size.width} height={size.height} />
+              <RabaCanvas board={reading.board} view={rabaView} width={size.width} height={size.height} ring={shown} />
               <FingerPoint finger={finger} width={size.width} height={size.height} />
               <RabaLayer
                 view={rabaView}
@@ -168,12 +168,94 @@ export function BoardView(props: {
         </Animated.View>
       ) : mode === "raba" ? (
         <Animated.View key="readout" entering={appear} style={styles().bottom}>
+          {board.analysis ? (
+            <AnalysisPanel
+              analysis={board.analysis}
+              activeId={shown?.id ?? null}
+              onSelectPoint={(id) => {
+                const target = board.marks.find((m) => m.id === id) ?? null;
+                setActive(target);
+                setFocused(false);
+                if (target) {
+                  if (screenReader) AccessibilityInfo.announceForAccessibility(target.spoken);
+                  else say(target.spoken);
+                }
+              }}
+            />
+          ) : null}
           <Readout element={shown} kicker={focused && screenReader ? "Fokus TalkBack" : "Di bawah jari"} coordinate={liveCoordinate} />
           <Button type="primary" label="Ringkasan" icon="summary" onPress={summary} />
         </Animated.View>
       ) : (
         <SorotPanel reading={reading} onActive={setActive} />
       )}
+    </View>
+  );
+}
+
+// Compact, collapsible graph interpretation panel showing curve shape,
+// interactive calibrated point chips, and detailed Indonesian insights.
+function AnalysisPanel(props: {
+  analysis: BoardAnalysis;
+  activeId: string | null;
+  onSelectPoint: (id: string) => void;
+}) {
+  const { analysis, activeId, onSelectPoint } = props;
+  const [expanded, setExpanded] = useState(false);
+  const s = styles();
+  return (
+    <View style={s.analysisCard}>
+      <Press
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`Interpretasi grafik. ${analysis.shape}. Ketuk untuk ${expanded ? "menutup" : "melihat"} detail.`}
+        onPress={() => setExpanded((v) => !v)}
+        style={s.analysisHead}
+      >
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={[type.kicker, { color: t.pointText }]}>INTERPRETASI GRAFIK</Text>
+          <Text style={[type.label, { color: t.text1, fontSize: 15 }]} numberOfLines={2}>
+            {analysis.shape}
+          </Text>
+        </View>
+        <Text style={[type.small, { color: t.primaryText, fontWeight: "700" }]}>{expanded ? "Tutup" : "Detail"}</Text>
+      </Press>
+
+      {analysis.points.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.pointRow}>
+          {analysis.points.map((pt) => {
+            const on = activeId === pt.id;
+            const isPeak = pt.role === "peak" || pt.role === "valley";
+            return (
+              <Press
+                key={pt.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${pt.spokenName}, ${pt.roleLabel}${pt.coordText ? `, di ${pt.coordText}` : ""}`}
+                onPress={() => onSelectPoint(pt.id)}
+                style={[s.pointPill, (on || isPeak) && s.pointPillAccent, on && s.pointPillActive]}
+              >
+                <Text style={[type.small, { color: on ? t.onPrimary : t.text1, fontWeight: "700" }]}>
+                  {pt.label}
+                  {pt.role === "peak" ? " · Puncak" : pt.role === "valley" ? " · Lembah" : ""}
+                </Text>
+                {pt.coordText ? (
+                  <Text style={[type.small, { color: on ? t.onPrimary : t.text3, fontSize: 12 }]}>{pt.coordText}</Text>
+                ) : null}
+              </Press>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
+      {expanded && analysis.insights.length ? (
+        <ScrollView style={s.insightScroll} contentContainerStyle={s.insightList} nestedScrollEnabled>
+          {analysis.insights.map((line, i) => (
+            <Text key={i} style={[type.small, { color: t.text2, lineHeight: 20 }]}>
+              {`• ${line}`}
+            </Text>
+          ))}
+        </ScrollView>
+      ) : null}
     </View>
   );
 }
@@ -447,5 +529,13 @@ const styles = themed(() =>
     captionsInner: { flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 18, paddingVertical: 14, gap: 2 },
     pillWrap: { position: "absolute", alignSelf: "center", bottom: 10 },
     pill: { minHeight: 40, paddingHorizontal: 16, borderRadius: 999, backgroundColor: t.primary, justifyContent: "center" },
+    analysisCard: { borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.line, paddingHorizontal: 14, paddingVertical: 10, gap: 8 },
+    analysisHead: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 36 },
+    pointRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
+    pointPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.line, gap: 1 },
+    pointPillAccent: { borderColor: t.point },
+    pointPillActive: { backgroundColor: t.primary, borderColor: t.primaryRing },
+    insightScroll: { maxHeight: 140 },
+    insightList: { gap: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: t.line },
   }),
 );

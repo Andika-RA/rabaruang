@@ -124,3 +124,28 @@ test("calibrated coordinates format cleanly in Indonesian and map back through f
   const xLine = fitted.lines[0]!;
   expect(xLine.points[1]!.x - xLine.points[0]!.x).toBeGreaterThan(250);
 });
+
+test("piecewise-linear ticks calibrate non-uniform hand-drawn scales (0.1, 0.2, 0.5) exactly at every tick", () => {
+  const cal = {
+    y: {
+      ax: 100,
+      ay: 900,
+      ux: 0,
+      uy: -1,
+      slope: 0.0005,
+      intercept: 0,
+      decimals: 2,
+      ticks: [
+        { pos: 0, value: 0, label: "0", point: { x: 100, y: 900 } },
+        { pos: 200, value: 0.1, label: "0,1", point: { x: 100, y: 700 } },
+        { pos: 400, value: 0.2, label: "0,2", point: { x: 100, y: 500 } },
+        { pos: 600, value: 0.5, label: "0,5", point: { x: 100, y: 300 } },
+      ],
+    },
+  };
+  expect(boardCoordinate(cal, 100, 700)?.y).toBeCloseTo(0.1, 5);
+  expect(boardCoordinate(cal, 100, 500)?.y).toBeCloseTo(0.2, 5);
+  expect(boardCoordinate(cal, 100, 300)?.y).toBeCloseTo(0.5, 5);
+  // Halfway between 0.2 (y=500) and 0.5 (y=300) is 0.35.
+  expect(boardCoordinate(cal, 100, 400)?.y).toBeCloseTo(0.35, 5);
+});
