@@ -25,7 +25,10 @@ export default function Home() {
   const [offline, setOffline] = useState<Offline | null>(null);
   const [voice, setVoice] = useState<boolean | null>(null);
   const [note, setNote] = useState("");
-  const [open, setOpen] = useState(false);
+  // null until the student taps it: open by itself while Raba cannot start yet,
+  // so the reason (the text model still downloading) is the first thing read.
+  const [open, setOpen] = useState<boolean | null>(null);
+  const shown = open ?? !ocr.isReady;
 
   const refresh = useCallback(() => {
     checkOffline().then(setOffline);
@@ -48,7 +51,7 @@ export default function Home() {
   }, [ready, test.photo]);
 
   const items = [
-    { ok: ocr.isReady, title: "Model baca tulisan", detail: EMULATOR ? "Tidak dimuat di emulator" : ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : `Mengunduh ${Math.round(ocr.downloadProgress)}% · sekali saja, butuh internet` },
+    { ok: ocr.isReady, title: "Model baca tulisan", detail: EMULATOR ? "Tidak dimuat di emulator" : ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : ocr.downloadProgress >= 100 ? "Memuat model…" : `Mengunduh ${Math.floor(ocr.downloadProgress)}% · sekali saja, butuh internet` },
     { ok: offline?.state === "ready", title: "Takarir offline (Sorot)", detail: offline === null ? "Memeriksa…" : offline.state === "ready" ? "Siap" : offline.state === "missing" ? "Bahasa Indonesia offline belum terpasang." : offline.reason, action: offline?.state === "missing" ? "download" : undefined },
     { ok: voice === true, title: "Suara bahasa Indonesia", detail: voice === null ? "Memeriksa…" : voice ? "Siap" : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia." },
   ] as const;
@@ -96,14 +99,14 @@ export default function Home() {
       {done < items.length ? (
         <Animated.View entering={enter(2)} exiting={sink} layout={reflow}>
         <Card style={{ borderColor: t.warnRing, backgroundColor: t.warnBg, gap: 12 }}>
-          <Press accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles().bannerHead}>
+          <Press accessibilityRole="button" accessibilityState={{ expanded: shown }} onPress={() => setOpen(!shown)} style={styles().bannerHead}>
             <Icon name="download" color={t.warnText} />
             <Text style={[type.label, { color: t.text1, flex: 1 }]}>{`Siapkan offline · ${done} dari ${items.length}`}</Text>
-            <Animated.View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }], transitionProperty: "transform", transitionDuration: less ? 0 : 200, transitionTimingFunction: EASE_OUT }}>
+            <Animated.View style={{ transform: [{ rotate: shown ? "90deg" : "0deg" }], transitionProperty: "transform", transitionDuration: less ? 0 : 200, transitionTimingFunction: EASE_OUT }}>
               <Icon name="chevron" color={t.text3} />
             </Animated.View>
           </Press>
-          {open
+          {shown
             ? items.map((item, i) => (
                 <Animated.View key={item.title} entering={appearAt(i * 40)} style={styles().setupRow}>
                   <Icon name={item.ok ? "ready" : "warning"} color={item.ok ? t.pointText : t.warnText} />
@@ -115,7 +118,7 @@ export default function Home() {
                 </Animated.View>
               ))
             : null}
-          {open ? <Button type="ghost" label="Periksa lagi" onPress={refresh} /> : null}
+          {shown ? <Button type="ghost" label="Periksa lagi" onPress={refresh} /> : null}
           {note ? <Text style={[type.small, { color: t.text2 }]}>{note}</Text> : null}
         </Card>
         </Animated.View>
