@@ -518,7 +518,7 @@ describe("moire from a photographed screen", () => {
     // Moire seen on a Galaxy A55: rows 1 px tall, ~70 px long, far fainter than the ink.
     for (const y of [60, 64, 70, 76]) for (let x = 300; x < 370; x++) picture.data[y * W + x] = 195;
     // Moire fringe from a closer shot: 6 px thick, about 17% of the ink's contrast.
-    for (let y = 140; y < 146; y++) for (let x = 120; x < 180; x++) picture.data[y * W + x] = 195;
+    for (const y = 140; y < 146; y++) for (let x = 120; x < 180; x++) picture.data[y * W + x] = 195;
     // A real but lighter stroke, 3 px thick, like a green marker (~55% of black).
     for (let y = 30; y < 33; y++) for (let x = 250; x < 330; x++) picture.data[y * W + x] = 130;
 
@@ -681,4 +681,45 @@ describe("common school graphs", () => {
     expect(result).not.toContain("bentuk");
     expect(result).toContain("satu kurva");
   });
+});
+
+test("buildBoard produces structured Vision-Model-grade graph analysis with shape, symmetry, peak, and point phases", () => {
+  const pts = Array.from({ length: 21 }, (_, i) => {
+    const t = i / 20;
+    const x = 100 + t * 400;
+    const y = 450 - 300 * Math.sin(Math.PI * t);
+    return { x, y };
+  });
+  const ink = {
+    width: 600,
+    height: 600,
+    horizontal: [{ a: { x: 100, y: 450 }, b: { x: 520, y: 450 } }],
+    vertical: [{ a: { x: 100, y: 460 }, b: { x: 100, y: 80 } }],
+    strokes: [{ points: pts, straight: false }],
+    shapes: [],
+    markers: [
+      { x: 200, y: 450 - 300 * Math.sin(Math.PI * 0.25) },
+      { x: 300, y: 150 },
+      { x: 400, y: 450 - 300 * Math.sin(Math.PI * 0.75) },
+    ],
+  };
+  const texts = [
+    { text: "1", confidence: 0.95, rect: { x: 190, y: 465, w: 20, h: 24 } },
+    { text: "2", confidence: 0.95, rect: { x: 290, y: 465, w: 20, h: 24 } },
+    { text: "3", confidence: 0.95, rect: { x: 390, y: 465, w: 20, h: 24 } },
+    { text: "4", confidence: 0.95, rect: { x: 490, y: 465, w: 20, h: 24 } },
+    { text: "0.1", confidence: 0.95, rect: { x: 42, y: 340, w: 36, h: 24 } },
+    { text: "0.2", confidence: 0.95, rect: { x: 42, y: 240, w: 36, h: 24 } },
+    { text: "0.5", confidence: 0.95, rect: { x: 42, y: 140, w: 36, h: 24 } },
+  ];
+  const board = buildBoard(ink, texts);
+  expect(board.analysis).toBeDefined();
+  expect(board.analysis!.shape).toContain("parabola");
+  expect(board.analysis!.symmetry).toContain("simetris");
+  expect(board.analysis!.points.length).toBe(3);
+  expect(board.analysis!.points[0]!.role).toBe("rising");
+  expect(board.analysis!.points[1]!.role).toBe("peak");
+  expect(board.analysis!.points[2]!.role).toBe("falling");
+  expect(board.analysis!.insights.length).toBeGreaterThanOrEqual(4);
+  expect(board.calibration?.y?.ticks?.length).toBeGreaterThanOrEqual(3);
 });
