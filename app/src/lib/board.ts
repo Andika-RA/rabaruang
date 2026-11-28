@@ -3,18 +3,33 @@
 
 export type Point = { x: number; y: number };
 
-// Linear mapping from 0-1000 board coordinates along an axis to its numeric scale.
+// One calibrated scale tick on an axis, in 0-1000 board coordinates.
+export type AxisTick = {
+  // Projection along the axis unit vector (in 0-1000 board coordinates).
+  pos: number;
+  value: number;
+  label: string;
+  // Anchor point on the axis line itself (0-1000 board coordinates).
+  point: Point;
+};
+
+// Mapping from 0-1000 board coordinates along an axis to its numeric scale.
+// When `ticks` has >= 2 monotonic entries, piecewise-linear interpolation is
+// used so hand-drawn non-uniform scales (e.g. 0.1, 0.2, 0.5 at equal visual
+// spacing) stay exact at every tick and interpolate smoothly in between.
 export type AxisScale = {
   // Anchor point and unit direction along the axis in 0-1000 board coordinates.
   ax: number;
   ay: number;
   ux: number;
   uy: number;
-  // value = slope * projection + intercept, where projection = (x - ax) * ux + (y - ay) * uy.
+  // Fallback linear mapping: value = slope * projection + intercept.
   slope: number;
   intercept: number;
   // Suggested decimal places when formatting values along this axis.
   decimals: number;
+  // Optional monotonic tick anchors along this axis (sorted by pos ascending).
+  ticks?: AxisTick[];
 };
 
 export type BoardCalibration = {
@@ -22,6 +37,32 @@ export type BoardCalibration = {
   y?: AxisScale;
   xName?: string;
   yName?: string;
+};
+
+export type BoardAnalysisPoint = {
+  id: string;
+  label: string;
+  spokenName: string;
+  coordinate?: { x?: number; y?: number };
+  coordText: string;
+  role: "peak" | "valley" | "rising" | "falling" | "flat" | "point";
+  roleLabel: string;
+};
+
+// Structured mathematical & semantic interpretation of a graph, computed
+// deterministically on-device from the calibrated geometry.
+export type BoardAnalysis = {
+  shape: string;
+  trend: string;
+  symmetry?: string;
+  xRange?: string;
+  yRange?: string;
+  peak?: { coordText: string; point: Point };
+  valley?: { coordText: string; point: Point };
+  segments: string[];
+  points: BoardAnalysisPoint[];
+  insights: string[];
+  spoken: string;
 };
 
 export type BoardLine = {
@@ -66,6 +107,8 @@ export type Board = {
   labels: BoardLabel[];
   // Present on graphs where at least one axis has a calibrated numeric scale.
   calibration?: BoardCalibration;
+  // Structured mathematical & semantic interpretation for graphs.
+  analysis?: BoardAnalysis;
 };
 
 export type BoardElement = BoardLine | BoardMark;
@@ -82,13 +125,49 @@ export function formatNumberId(value: number, decimals = 1): string {
   return (trimmed === "-0" ? "0" : trimmed).replace(".", ",");
 }
 
+// Evaluates a single axis scale at projection `proj`. Uses piecewise-linear
+// interpolation across monotonic ticks when available (exact at every tick,
+// even on non-uniform hand-drawn scales like 0.1, 0.2, 0.5).
+function evaluateAxis(axis: AxisScale, proj: number): number | undefined {
+  const ticks = axis.ticks;
+  if (ticks && ticks.length >= 2) {
+    // Before first tick: extrapolate with first segment slope.
+    if (proj <= ticks[0]!.pos) {
+      const a = ticks[0]!;
+      const b = ticks[1]!;
+      const dp = b.pos - a.pos;
+      if (Math.abs(dp) > 1e-6) return a.value + ((proj - a.pos) / dp) * (b.value - a.value);
+    }
+    // After last tick: extrapolate with last segment slope.
+    const last = ticks.length - 1;
+    if (proj >= ticks[last]!.pos) {
+      const a = ticks[last - 1]!;
+      const b = ticks[last]!;
+      const dp = b.pos - a.pos;
+      if (Math.abs(dp) > 1e-6) return b.value + ((proj - b.pos) / dp) * (b.value - a.value);
+    }
+    // Inside tick span: piecewise-linear between bracketing ticks.
+    for (let i = 1; i < ticks.length; i++) {
+      const a = ticks[i - 1]!;
+      const b = ticks[i]!;
+      if (proj >= a.pos && proj <= b.pos) {
+        const dp = b.pos - a.pos;
+        if (Math.abs(dp) > 1e-6) return a.value + ((proj - a.pos) / dp) * (b.value - a.value);
+        return a.value;
+      }
+    }
+  }
+  const raw = axis.slope * proj + axis.intercept;
+  return Number.isFinite(raw) ? raw : undefined;
+}
+
 // Projects a 0-1000 board coordinate onto the calibrated axis values, if any.
 export function boardCoordinate(calibration: BoardCalibration | undefined, x: number, y: number): { x?: number; y?: number } | null {
   if (!calibration || (!calibration.x && !calibration.y)) return null;
   const evalAxis = (axis: AxisScale) => {
     const proj = (x - axis.ax) * axis.ux + (y - axis.ay) * axis.uy;
-    const raw = axis.slope * proj + axis.intercept;
-    return Number.isFinite(raw) ? raw : undefined;
+    const raw = evaluateAxis(axis, proj);
+    return raw !== undefined && Number.isFinite(raw) ? raw : undefined;
   };
   const cx = calibration.x ? evalAxis(calibration.x) : undefined;
   const cy = calibration.y ? evalAxis(calibration.y) : undefined;
@@ -223,7 +302,10 @@ export function matchSentence(board: Board, sentence: string): Match {
 export type ProjectedLine = { source: BoardLine; points: Point[] };
 export type ProjectedMark = { source: BoardMark; x: number; y: number; w: number; h: number; outline?: Point[] };
 export type View = { lines: ProjectedLine[]; marks: ProjectedMark[]; labels: BoardLabel[] };
-export type FittedView = View & { toBoard: (px: number, py: number) => Point };
+export type FittedView = View & {
+  toBoard: (px: number, py: number) => Point;
+  toView: (bx: number, by: number) => Point;
+};
 
 // Scales a board onto a screen area of the same aspect ratio as the photo.
 export function project(board: Board, width: number, height: number): View {
@@ -246,7 +328,8 @@ export function project(board: Board, width: number, height: number): View {
 // Scales a board to cleanly fill a Raba vector canvas while preserving aspect
 // ratio and leaving comfortable padding for labels. Unlike project(), a small
 // drawing photographed in the middle of a large page fills the canvas instead
-// of staying cramped in the centre. toBoard maps screen pixels back to 0-1000.
+// of staying cramped in the centre. toBoard maps screen pixels back to 0-1000;
+// toView maps 0-1000 board points to screen pixels.
 export function fitProject(board: Board, width: number, height: number, padShare = 0.1): FittedView {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -277,6 +360,7 @@ export function fitProject(board: Board, width: number, height: number, padShare
     return {
       ...base,
       toBoard: (px, py) => ({ x: (px / (width || 1)) * 1000, y: (py / (height || 1)) * 1000 }),
+      toView: (bx, by) => ({ x: (bx / 1000) * width, y: (by / 1000) * height }),
     };
   }
 
@@ -306,6 +390,7 @@ export function fitProject(board: Board, width: number, height: number, padShare
       x: cx + ((px - width / 2) / ((width || 1) * scale)) * 1000,
       y: cy + ((py - height / 2) / ((height || 1) * scale)) * 1000,
     }),
+    toView: (bx, by) => ({ x: sx(bx), y: sy(by) }),
   };
 }
 
