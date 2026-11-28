@@ -5,6 +5,7 @@ import { setTelemetryEnabled } from "react-native-executorch";
 import { OcrProvider } from "../lib/ocr";
 import { forgetOldPhotos } from "../lib/read-board";
 import { usePrefs } from "../lib/use-prefs";
+import { VlmProvider } from "../lib/vlm-provider";
 import { useLessMotion } from "../ui/motion";
 import { applyScheme, t } from "../ui/theme";
 
@@ -22,9 +23,11 @@ export default function Layout() {
   const less = useLessMotion();
   return (
     <OcrProvider>
-      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-      {/* A new key remounts every screen, so all of them pick up the palette. */}
-      <Stack key={scheme} screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg }, animation: less ? "fade" : "default" }} />
+      <VlmProvider>
+        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+        {/* A new key remounts every screen, so all of them pick up the palette. */}
+        <Stack key={scheme} screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg }, animation: less ? "fade" : "default" }} />
+      </VlmProvider>
     </OcrProvider>
   );
 }

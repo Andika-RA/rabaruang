@@ -11,6 +11,7 @@ import { findIndonesianVoice } from "../lib/sound";
 import { EMULATOR, useOcr } from "../lib/ocr";
 import { setReading } from "../lib/store";
 import { getPrefs, setPrefs } from "../lib/use-prefs";
+import { useVlm } from "../lib/vlm-provider";
 import { Button, Card, IconButton, Press } from "../ui/components";
 import { Icon, Logo } from "../ui/icons";
 import { appear, appearAt, EASE_OUT, easeInOut, enter, reflow, sink, useLessMotion } from "../ui/motion";
@@ -22,13 +23,14 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const less = useLessMotion();
   const ocr = useOcr();
+  const vlm = useVlm();
   const [offline, setOffline] = useState<Offline | null>(null);
   const [voice, setVoice] = useState<boolean | null>(null);
   const [note, setNote] = useState("");
-  // null until the student taps it: open by itself while Raba cannot start yet,
-  // so the reason (the text model still downloading) is the first thing read.
+  // null until the student taps it: open by itself while OCR or VLM models are
+  // still downloading upfront, so setup progress is immediately visible.
   const [open, setOpen] = useState<boolean | null>(null);
-  const shown = open ?? !ocr.isReady;
+  const shown = open ?? (!ocr.isReady || (!EMULATOR && !vlm.isReady));
 
   const refresh = useCallback(() => {
     checkOffline().then(setOffline);
@@ -51,11 +53,59 @@ export default function Home() {
   }, [ready, test.photo]);
 
   const items = [
-    { ok: ocr.isReady, title: "Model baca tulisan", detail: EMULATOR ? "Tidak dimuat di emulator" : ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : ocr.downloadProgress >= 100 ? "Memuat model…" : `Mengunduh ${Math.floor(ocr.downloadProgress)}% · sekali saja, butuh internet` },
-    { ok: offline?.state === "ready", title: "Takarir offline (Sorot)", detail: offline === null ? "Memeriksa…" : offline.state === "ready" ? "Siap" : offline.state === "missing" ? "Bahasa Indonesia offline belum terpasang." : offline.reason, action: offline?.state === "missing" ? "download" : undefined },
-    { ok: voice === true, title: "Suara bahasa Indonesia", detail: voice === null ? "Memeriksa…" : voice ? "Siap" : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia." },
+    {
+      ok: ocr.isReady,
+      title: "Model baca tulisan",
+      detail: EMULATOR
+        ? "Tidak dimuat di emulator"
+        : ocr.error
+          ? `Gagal dimuat: ${String(ocr.error)}`
+          : ocr.isReady
+            ? "24 MB · Siap"
+            : ocr.downloadProgress >= 100
+              ? "Memuat model…"
+              : `Mengunduh ${Math.floor(ocr.downloadProgress)}% · sekali saja, butuh internet`,
+    },
+    {
+      ok: EMULATOR || vlm.isReady,
+      title: "Model visi STEM (LFM 2.5 VL)",
+      detail: EMULATOR
+        ? "Tidak dimuat di emulator"
+        : vlm.error
+          ? `Gagal dimuat: ${String(vlm.error)}`
+          : vlm.isReady
+            ? "Siap · verifikasi & analisis otomatis saat Raba"
+            : vlm.downloadProgress >= 100
+              ? "Menyiapkan model…"
+              : `Mengunduh ${Math.floor(vlm.downloadProgress)}% · sekali saja, butuh internet`,
+      action: vlm.error ? ("retry-vlm" as const) : undefined,
+    },
+    {
+      ok: offline?.state === "ready",
+      title: "Takarir offline (Sorot)",
+      detail:
+        offline === null
+          ? "Memeriksa…"
+          : offline.state === "ready"
+            ? "Siap"
+            : offline.state === "missing"
+              ? "Bahasa Indonesia offline belum terpasang."
+              : offline.reason,
+      action: offline?.state === "missing" ? ("download" as const) : undefined,
+    },
+    {
+      ok: voice === true,
+      title: "Suara bahasa Indonesia",
+      detail:
+        voice === null
+          ? "Memeriksa…"
+          : voice
+            ? "Siap"
+            : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia.",
+    },
   ] as const;
   const done = items.filter((i) => i.ok).length;
+
   // The pick is remembered and opened straight away next launch (settings can
   // switch that off). Raba starts with the tutorial the first time.
   const start = (mode: "raba" | "sorot") => {
@@ -113,7 +163,11 @@ export default function Home() {
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={[type.label, { color: t.text1, fontSize: 15 }]}>{item.title}</Text>
                     <Text style={[type.small, { color: t.text3 }]}>{item.detail}</Text>
-                    {"action" in item && item.action ? <Button type="secondary" label="Unduh bahasa Indonesia" icon="download" onPress={async () => setNote(await downloadIndonesian())} style={{ marginTop: 8 }} /> : null}
+                    {"action" in item && item.action === "download" ? (
+                      <Button type="secondary" label="Unduh bahasa Indonesia" icon="download" onPress={async () => setNote(await downloadIndonesian())} style={{ marginTop: 8 }} />
+                    ) : "action" in item && item.action === "retry-vlm" ? (
+                      <Button type="secondary" label="Coba unduh lagi" icon="download" onPress={vlm.retry} style={{ marginTop: 8 }} />
+                    ) : null}
                   </View>
                 </Animated.View>
               ))
@@ -239,14 +293,14 @@ function Preview() {
 
 const styles = themed(() =>
   StyleSheet.create({
-  page: { gap: 14, paddingHorizontal: 16 },
-  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, paddingBottom: 12 },
-  titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
-  bannerHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
-  setupRow: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
-  preview: { height: 150, borderRadius: 14, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
-  modeRow: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 76, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: t.line, backgroundColor: t.surface },
-  iconBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: t.fill, alignItems: "center", justifyContent: "center" },
-  ready: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
+    page: { gap: 14, paddingHorizontal: 16 },
+    header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, paddingBottom: 12 },
+    titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
+    bannerHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
+    setupRow: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
+    preview: { height: 150, borderRadius: 14, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
+    modeRow: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 76, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: t.line, backgroundColor: t.surface },
+    iconBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: t.fill, alignItems: "center", justifyContent: "center" },
+    ready: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
   }),
 );
