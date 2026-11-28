@@ -1,13 +1,14 @@
-// Live on-device Vision-Language Model (VLM) refinement engine using Liquid AI
-// LFM 2.5 VL 450M via react-native-executorch.
+// Live on-device Vision-Language Model (VLM) engine using Liquid AI LFM 2.5
+// VL 450M via react-native-executorch.
 //
-// Runs automatically in the background right after a board is captured (using
-// the model already downloaded upfront by VlmProvider), inspecting the actual
-// board photo with a strict, compact JSON schema to:
-// 1. Classify any STEM board (graph, 3D solid, 2D geometry, flowchart, circuit, formula, diagram).
-// 2. Verify & fix OCR scale/label misreads (e.g. "of" -> "0.5", "0.17" -> "0.1", "0.27" -> "0.2").
-// 3. Feed verified corrections back into buildBoard() so RabaCanvas itself upgrades live.
-// 4. Produce a clean, grounded Indonesian STEM explanation without prompt parroting.
+// Runs automatically in the background right after ANY STEM board/photo is
+// captured (using weights downloaded upfront by VlmProvider), inspecting the
+// actual image directly to:
+// 1. Identify any STEM visual: graphs, 3D solids (bangun ruang), 2D geometry,
+//    flowcharts, circuits/physics diagrams, formulas, or general line drawings.
+// 2. Verify & fix OCR misreads (axis scales, dimensions, labels, symbols).
+// 3. Feed verified semantic structure + Indonesian insights back into
+//    buildBoard() so both RabaCanvas and the interpretation panel upgrade live.
 
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import jpeg from "jpeg-js";
@@ -39,24 +40,33 @@ function decodeBase64(text: string): Uint8Array {
 
 const VALID_KINDS = new Set(["graph", "3d_solid", "2d_geometry", "flowchart", "circuit", "formula", "diagram"]);
 
-// Compact English system prompt prevents 450M prompt-echoing while forcing
-// structured JSON output + clean natural Indonesian in `summaryId`.
+// Compact English system prompt prevents 450M prompt-echoing while guiding the
+// model to interpret ANY STEM drawing (not just graphs) into structured JSON
+// with clear, natural Indonesian explanations for blind/low-vision students.
 const SYSTEM_PROMPT =
-  "You inspect a STEM whiteboard/paper photo directly. OCR hints may have handwriting errors (e.g. '0.5' read as 'of', '0.1' read as '0.17'). Output ONLY valid JSON matching the schema. Write summaryId in clear, natural Indonesian (2-3 sentences). Never repeat prompt instructions.";
+  "You are a STEM vision interpreter for blind students. Inspect the captured photo directly: it can be a graph, 3D solid (bangun ruang), 2D geometry, flowchart, physics/circuit diagram, formula, or any line sketch. OCR hints may have handwriting errors. Output ONLY valid JSON matching the schema. Write title, subject, summaryId (2-3 clear sentences), and insightsId (2-4 concise bullet strings explaining parts, lines, labels, and STEM meaning) in natural Indonesian. Only fill xTicks/yTicks/xName/yName if it is a coordinate graph. Never repeat instructions.";
 
 export function buildVlmRefinePrompt(board: Board, texts: Text[]): string {
   const tokens = texts
     .map((t) => t.text.trim())
     .filter(Boolean)
-    .slice(0, 18);
+    .slice(0, 20);
+  const axes = board.lines.filter((l) => l.role === "axis").length;
   const curves = board.lines.filter((l) => l.role === "curve").length;
-  const shapes = board.marks.filter((m) => m.kind === "shape").length;
+  const links = board.lines.filter((l) => l.role === "link").length;
+  const shapes = board.marks.filter((m) => m.kind === "shape").map((m) => m.shape?.name || m.label);
   const pts = board.marks.filter((m) => m.kind === "point").length;
   return [
     `OCR tokens: [${tokens.join(", ")}]`,
-    `CV hint: ${board.kind} (${curves} curves, ${shapes} shapes, ${pts} points)`,
-    'Return JSON ONLY: {"kind":"graph|3d_solid|2d_geometry|flowchart|circuit|formula|diagram","title":"...","xName":null,"yName":null,"xTicks":[],"yTicks":[],"ocrFixes":{},"summaryId":"..."}',
+    `CV strokes: ${axes} axes, ${curves} curves, ${links} straight lines, ${shapes.length} shapes (${shapes.slice(0, 5).join(", ")}), ${pts} points`,
+    'Return JSON ONLY: {"kind":"graph|3d_solid|2d_geometry|flowchart|circuit|formula|diagram","title":"...","subject":"...","summaryId":"...","insightsId":["..."],"xName":null,"yName":null,"xTicks":[],"yTicks":[],"ocrFixes":{}}',
   ].join("\n");
+}
+
+const ECHO_RE = /tekan terbuka|return json|ocr tokens|cv strokes|you are a stem/i;
+
+function cleanLine(s: string): string {
+  return s.replace(/[*#`_]+/g, "").replace(/^[-•]\s*/, "").replace(/\s+/g, " ").trim();
 }
 
 // Strips <think> tags, markdown fences, and extracts + validates JSON safely.
@@ -81,8 +91,13 @@ export function parseVlmRefinement(raw: string, originalTexts: Text[]): VlmRefin
   if (typeof parsed.kind === "string" && VALID_KINDS.has(parsed.kind)) {
     out.kind = parsed.kind as VlmRefinementInput["kind"];
   }
-  if (typeof parsed.title === "string" && parsed.title.trim().length > 1 && parsed.title.trim().length <= 48) {
-    out.title = parsed.title.trim();
+  if (typeof parsed.title === "string") {
+    const title = cleanLine(parsed.title);
+    if (title.length > 1 && title.length <= 56 && !ECHO_RE.test(title)) out.title = title;
+  }
+  if (typeof parsed.subject === "string") {
+    const subject = cleanLine(parsed.subject);
+    if (subject.length > 2 && subject.length <= 96 && !ECHO_RE.test(subject)) out.subject = subject;
   }
   if (parsed.xName === null) out.xName = null;
   else if (typeof parsed.xName === "string" && parsed.xName.trim().length > 0 && parsed.xName.trim().length <= 24) {
@@ -117,9 +132,17 @@ export function parseVlmRefinement(raw: string, originalTexts: Text[]): VlmRefin
   }
 
   if (typeof parsed.summaryId === "string") {
-    const s = parsed.summaryId.replace(/[*#`_]+/g, "").replace(/\s+/g, " ").trim();
-    const looksEcho = /tekan terbuka|return json|ocr tokens|cv hint/i.test(s);
-    if (s.length >= 12 && !looksEcho) out.summaryId = s;
+    const s = cleanLine(parsed.summaryId);
+    if (s.length >= 12 && !ECHO_RE.test(s)) out.summaryId = s;
+  }
+
+  if (Array.isArray(parsed.insightsId)) {
+    const lines = parsed.insightsId
+      .filter((item): item is string => typeof item === "string")
+      .map(cleanLine)
+      .filter((s) => s.length >= 6 && s.length <= 220 && !ECHO_RE.test(s))
+      .slice(0, 4);
+    if (lines.length) out.insightsId = lines;
   }
 
   return Object.keys(out).length ? out : null;
@@ -143,7 +166,7 @@ export type VlmRefineOptions = {
   signal?: AbortSignal;
 };
 
-// Runs a fast, memory-safe structured vision refinement pass with LFM 2.5 VL
+// Runs a fast, memory-safe general-STEM structured vision pass with LFM 2.5 VL
 // 450M and immediately disposes the native session in `finally` to free RAM.
 export async function refineBoardWithLocalVlm(opts: VlmRefineOptions): Promise<VlmRefinementInput | null> {
   const { photoUri, board, texts, signal } = opts;
@@ -170,8 +193,8 @@ export async function refineBoardWithLocalVlm(opts: VlmRefineOptions): Promise<V
       initialMessages: [{ role: "system", content: SYSTEM_PROMPT }],
       generationConfig: {
         temperature: 0.1,
-        maxNewTokens: 180,
-        prefillLen: 128,
+        maxNewTokens: 280,
+        prefillLen: 160,
       },
     });
     if (signal?.aborted) return null;

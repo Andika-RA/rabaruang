@@ -72,9 +72,10 @@ export function BoardView(props: {
   useEffect(() => {
     setBoard(reading.board);
     setVlmStatus("idle");
-    if (mode !== "raba" || !reading.photo || !reading.ink || !vlm.isReady || !vlm.model) return;
+    if (mode !== "raba" || !reading.photo || !vlm.isReady || !vlm.model) return;
     const ctrl = new AbortController();
     setVlmStatus("refining");
+    const baseInk = reading.ink ?? { width: reading.photo.width, height: reading.photo.height, horizontal: [], vertical: [], strokes: [], shapes: [] };
     refineBoardWithLocalVlm({
       model: vlm.model,
       photoUri: reading.photo.uri,
@@ -84,8 +85,8 @@ export function BoardView(props: {
     })
       .then((refinement) => {
         if (ctrl.signal.aborted) return;
-        if (refinement && reading.ink) {
-          setBoard(applyVlmRefinement(reading.ink, reading.texts, refinement));
+        if (refinement) {
+          setBoard(applyVlmRefinement(baseInk, reading.texts, refinement));
           setVlmStatus("refined");
         } else {
           setVlmStatus("idle");
@@ -242,10 +243,10 @@ export function BoardView(props: {
 
 const ANALYSIS_KICKER: Record<NonNullable<BoardAnalysis["category"]>, string> = {
   graph: "INTERPRETASI GRAFIK",
-  geometry: "INTERPRETASI GEOMETRI",
+  geometry: "INTERPRETASI GEOMETRI & RUANG",
   flowchart: "INTERPRETASI ALUR",
   formula: "INTERPRETASI RUMUS",
-  diagram: "INTERPRETASI PAPAN",
+  diagram: "INTERPRETASI STEM",
 };
 
 // Compact, collapsible general-STEM interpretation panel showing detected
@@ -293,6 +294,11 @@ function AnalysisPanel(props: {
           <Text style={[type.label, { color: t.text1, fontSize: 15 }]} numberOfLines={2}>
             {analysis.shape}
           </Text>
+          {!expanded && vlmStatus === "refined" && analysis.insights[0] ? (
+            <Text style={[type.small, { color: t.text2, lineHeight: 18 }]} numberOfLines={2}>
+              {analysis.insights[0]}
+            </Text>
+          ) : null}
         </View>
         <Text style={[type.small, { color: t.primaryText, fontWeight: "700" }]}>{expanded ? "Tutup" : "Detail"}</Text>
       </Press>
