@@ -32,7 +32,7 @@ export default function BoardScreen() {
 
 // Speech the app starts by itself goes through TalkBack when it is on, so the
 // two voices never talk over each other. null until Android has answered.
-function useScreenReader() {
+export function useScreenReader() {
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
     AccessibilityInfo.isScreenReaderEnabled().then(setOn);
@@ -196,8 +196,9 @@ function Readout({ element, kicker }: { element: BoardElement | null; kicker: st
 // Touch surface for Raba: the native layer (modules/raba-touch) reports the
 // finger with or without TalkBack, so the tone and vibration always follow it.
 // With TalkBack on, TalkBack speaks the labels (the app stays quiet) and its
-// focus can reach every part by touch or by swipe.
-function RabaLayer(props: {
+// focus can reach every part by touch or by swipe. The tutorial reuses it as
+// its practice box.
+export function RabaLayer(props: {
   view: NonNullable<ReturnType<typeof project>>;
   width: number;
   height: number;
@@ -206,10 +207,12 @@ function RabaLayer(props: {
   onFocused: (element: BoardElement | null) => void;
   onFinger: (point: Point | null) => void;
   onTouching?: (touching: boolean) => void;
+  hostLabel?: string;
 }) {
-  const { view, width, height, screenReader, onActive, onFocused, onFinger, onTouching } = props;
+  const { view, width, height, screenReader, onActive, onFocused, onFinger, onTouching, hostLabel = "Papan. Geser jari untuk menjelajah." } = props;
   const current = useRef<BoardElement | null>(null);
   const lineTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(lineTimer.current), []);
   const nodes = useMemo(() => rabaNodes(view), [view]);
   const byId = (id: string) => (id ? ([...view.lines.map((l) => l.source), ...view.marks.map((m) => m.source)].find((e) => e.id === id) ?? null) : null);
 
@@ -247,7 +250,7 @@ function RabaLayer(props: {
       style={[StyleSheet.absoluteFill, { width, height }]}
       nodes={nodes}
       tolerance={FINGER}
-      hostLabel="Papan. Geser jari untuk menjelajah."
+      hostLabel={hostLabel}
       onExplore={(e) => explore(e.nativeEvent.x, e.nativeEvent.y, e.nativeEvent.id, e.nativeEvent.source)}
       onTouching={(e) => {
         if (e.nativeEvent.down) onTouching?.(true);
