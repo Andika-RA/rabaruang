@@ -49,9 +49,11 @@ export type BoardAnalysisPoint = {
   roleLabel: string;
 };
 
-// Structured mathematical & semantic interpretation of a graph, computed
-// deterministically on-device from the calibrated geometry.
+// Structured mathematical & semantic interpretation of any STEM board
+// (graphs, 2D/3D geometry, flowcharts, diagrams, or formulas), computed
+// deterministically on-device.
 export type BoardAnalysis = {
+  category?: "graph" | "geometry" | "flowchart" | "formula" | "diagram";
   shape: string;
   trend: string;
   symmetry?: string;

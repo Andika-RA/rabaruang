@@ -1,9 +1,9 @@
-// Deterministic mathematical & semantic graph interpretation engine.
+// Deterministic mathematical & semantic STEM interpretation engine.
 // Smooths hand-drawn curve polylines and produces Vision-Model-grade Indonesian
-// explanations (curve family, symmetry, calibrated intervals, extrema, and
-// plotted point roles) with zero hallucination and 100% offline execution.
+// explanations for graphs, 2D/3D geometry, flowcharts, diagrams, and formulas
+// with zero hallucination and 100% offline execution.
 
-import { boardCoordinate, formatCoordinate, type BoardAnalysis, type BoardAnalysisPoint, type BoardCalibration, type Point } from "../board";
+import { boardCoordinate, formatCoordinate, type Board, type BoardAnalysis, type BoardAnalysisPoint, type BoardCalibration, type BoardLine, type BoardMark, type Point } from "../board";
 
 // Chaikin corner-cutting curve smoothing (preserves exact start & end points),
 // turning jittery skeleton polylines into clean native vector curves.
@@ -258,6 +258,7 @@ export function analyzeGraph(params: {
   }
 
   return {
+    category: "graph",
     shape,
     trend: primary.trendText,
     ...(symmetry ? { symmetry } : {}),
@@ -270,4 +271,147 @@ export function analyzeGraph(params: {
     insights,
     spoken: spokenParts.join(" "),
   };
+}
+
+// Matches dimensional / STEM measurement annotations like "6 cm", "r = 5", "t = 12 m", "90°", "x = 3".
+const MEASUREMENT_RE = /(?:\b[a-zA-Z]{1,3}\s*=\s*-?\d+(?:[.,]\d+)?(?:\s*(?:cm|mm|m|km|kg|g|s|ms|Hz|N|J|W|V|A|Ω|mol|K|°C|°))?\b|\b\d+(?:[.,]\d+)?\s*(?:cm|mm|m|km|kg|g|s|ms|Hz|N|J|W|V|A|Ω|mol|K|°C|°)\b)/gi;
+
+// Matches mathematical or scientific formulas/equations.
+export const FORMULA_RE = /(?:[=≈≠≤≥<>±√∫∑π]|\b(?:sin|cos|tan|log|ln|lim)\b|[a-zA-Z]\s*[+\-*/^²³]\s*[a-zA-Z0-9])/i;
+
+// Deterministic general-STEM interpreter for non-graph boards:
+// - 3D solid projection cues (cube/cuboid/prism, pyramid, cylinder/cone, sphere)
+// - 2D geometry shapes with extracted dimensions & labels
+// - Flowcharts with ordered step sequence
+// - Formulas & equations
+export function analyzeGeneralBoard(params: {
+  kind: Board["kind"];
+  lines: BoardLine[];
+  marks: BoardMark[];
+  readableTexts: string[];
+}): BoardAnalysis | undefined {
+  const { kind, lines, marks, readableTexts } = params;
+  const shapes = marks.filter((m) => m.kind === "shape" && m.shape);
+  const textMarks = marks.filter((m) => m.kind === "text" && !m.uncertain);
+  const allText = [...shapes.map((s) => s.label), ...textMarks.map((t) => t.label), ...readableTexts].join(" ");
+  const measurements = [...new Set((allText.match(MEASUREMENT_RE) ?? []).map((m) => m.trim()))].slice(0, 6);
+
+  // 1. Formula / Equation board
+  if (kind === "formula" || (!shapes.length && !lines.length && readableTexts.some((t) => FORMULA_RE.test(t)))) {
+    const exprs = readableTexts.filter((t) => t.trim().length > 0).slice(0, 6);
+    if (!exprs.length) return undefined;
+    const insights = [
+      `Terdeteksi ekspresi atau rumus STEM: ${exprs.join("; ")}.`,
+      ...(measurements.length ? [`Besaran / nilai tercatat: ${measurements.join(", ")}.`] : []),
+      "Gunakan tombol AI Lokal di bawah bila ingin penjelasan konsep langkah demi langkah.",
+    ];
+    return {
+      category: "formula",
+      shape: "Rumus / Persamaan STEM",
+      trend: "rumus",
+      segments: [],
+      points: [],
+      insights,
+      spoken: `Terdeteksi rumus atau persamaan: ${exprs.join(", ")}.`,
+    };
+  }
+
+  // 2. Flowchart / Process Diagram
+  if (kind === "flowchart" && shapes.length >= 2) {
+    // Order steps primarily top-to-bottom, then left-to-right.
+    const spanY = Math.max(...shapes.map((s) => s.y)) - Math.min(...shapes.map((s) => s.y));
+    const spanX = Math.max(...shapes.map((s) => s.x)) - Math.min(...shapes.map((s) => s.x));
+    const verticalFlow = spanY >= spanX * 0.7;
+    const ordered = [...shapes].sort((a, b) => (verticalFlow ? a.y - b.y || a.x - b.x : a.x - b.x || a.y - b.y));
+    const stepLabels = ordered.map((s, idx) => (s.label && s.label !== s.shape?.name ? s.label : `Langkah ${idx + 1}`));
+    const links = lines.filter((l) => l.role === "link").length;
+    const insights = [
+      `Alur ${verticalFlow ? "atas ke bawah" : "kiri ke kanan"} terdiri dari ${ordered.length} blok${links ? ` dengan ${links} garis penghubung` : ""}.`,
+      `Urutan blok: ${stepLabels.join(" → ")}.`,
+      ...(measurements.length ? [`Nilai tercatat: ${measurements.join(", ")}.`] : []),
+    ];
+    return {
+      category: "flowchart",
+      shape: `Diagram alir (${ordered.length} langkah)`,
+      trend: verticalFlow ? "atas ke bawah" : "kiri ke kanan",
+      segments: [`Urutan: ${stepLabels.join(" → ")}.`],
+      points: ordered.map((s, idx) => ({
+        id: s.id,
+        label: stepLabels[idx]!.length > 14 ? `${stepLabels[idx]!.slice(0, 13)}…` : stepLabels[idx]!,
+        spokenName: s.spoken,
+        coordText: `Langkah ${idx + 1}`,
+        role: "point",
+        roleLabel: `Langkah ${idx + 1}`,
+      })),
+      insights,
+      spoken: `Diagram alir ${verticalFlow ? "dari atas ke bawah" : "dari kiri ke kanan"} dengan ${ordered.length} langkah: ${stepLabels.join(", lalu ")}.`,
+    };
+  }
+
+  // 3. 2D Geometry & 3D Solid Projection cues
+  if (shapes.length >= 1) {
+    const names = shapes.map((s) => s.shape!.name);
+    const hasRect = names.some((n) => n === "persegi" || n === "persegi panjang");
+    const hasPara = names.some((n) => n === "jajar genjang");
+    const hasTri = names.some((n) => n.startsWith("segitiga"));
+    const hasEllipse = names.some((n) => n === "elips");
+    const hasCircle = names.some((n) => n === "lingkaran");
+    const linkCount = lines.filter((l) => l.role === "link").length;
+
+    let solidHint = "";
+    if ((hasRect && hasPara) || (shapes.filter((s) => s.shape!.name.startsWith("persegi")).length >= 2 && linkCount >= 2)) {
+      solidHint = "Proyeksi bangun ruang (kubus / balok / prisma)";
+    } else if (hasEllipse && linkCount >= 2) {
+      solidHint = "Proyeksi bangun ruang (tabung / kerucut)";
+    } else if (hasCircle && hasEllipse) {
+      solidHint = "Proyeksi bangun ruang (bola)";
+    } else if (hasTri && linkCount >= 2) {
+      solidHint = "Proyeksi bangun ruang (limas / prisma segitiga)";
+    }
+
+    const uniqueNames = [...new Set(names)];
+    const shapeHeadline = solidHint || `Bangun geometri (${uniqueNames.join(", ")})`;
+    const insights = [
+      `Terdeteksi ${shapes.length} bidang: ${uniqueNames.join(", ")}${linkCount ? `, dengan ${linkCount} garis/rusuk tambahan` : ""}.`,
+      ...(solidHint ? [`Pola garis dan bidang menunjukkan ${solidHint.toLowerCase()}.`] : []),
+      ...(measurements.length ? [`Ukuran / anotasi terbaca: ${measurements.join(", ")}.`] : []),
+    ];
+
+    return {
+      category: "geometry",
+      shape: shapeHeadline,
+      trend: solidHint ? "bangun ruang" : "bangun datar",
+      segments: [],
+      points: shapes.slice(0, 6).map((s, idx) => ({
+        id: s.id,
+        label: s.label.length > 14 ? `${s.label.slice(0, 13)}…` : s.label,
+        spokenName: s.spoken,
+        coordText: s.shape!.name,
+        role: "point",
+        roleLabel: `Bidang ${idx + 1}`,
+      })),
+      insights,
+      spoken: `${shapeHeadline}. ${insights[0]}${measurements.length ? ` Ukuran terbaca: ${measurements.join(", ")}.` : ""}`,
+    };
+  }
+
+  // 4. General STEM diagram (lines/strokes/labels without axes or closed shapes)
+  if (lines.length || textMarks.length) {
+    const insights = [
+      `Sketsa umum dengan ${lines.length} garis/kurva dan ${textMarks.length} label terbaca.`,
+      ...(measurements.length ? [`Ukuran / nilai terbaca: ${measurements.join(", ")}.`] : []),
+      "Gunakan AI Lokal untuk interpretasi konteks STEM secara lebih mendalam.",
+    ];
+    return {
+      category: "diagram",
+      shape: "Diagram / Sketsa STEM",
+      trend: "sketsa",
+      segments: [],
+      points: [],
+      insights,
+      spoken: `Sketsa STEM dengan ${lines.length} garis dan ${textMarks.length} label.`,
+    };
+  }
+
+  return undefined;
 }
