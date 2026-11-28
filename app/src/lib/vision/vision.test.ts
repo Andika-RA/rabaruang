@@ -518,7 +518,7 @@ describe("moire from a photographed screen", () => {
     // Moire seen on a Galaxy A55: rows 1 px tall, ~70 px long, far fainter than the ink.
     for (const y of [60, 64, 70, 76]) for (let x = 300; x < 370; x++) picture.data[y * W + x] = 195;
     // Moire fringe from a closer shot: 6 px thick, about 17% of the ink's contrast.
-    for (const y = 140; y < 146; y++) for (let x = 120; x < 180; x++) picture.data[y * W + x] = 195;
+    for (let y = 140; y < 146; y++) for (let x = 120; x < 180; x++) picture.data[y * W + x] = 195;
     // A real but lighter stroke, 3 px thick, like a green marker (~55% of black).
     for (let y = 30; y < 33; y++) for (let x = 250; x < 330; x++) picture.data[y * W + x] = 130;
 
