@@ -7,7 +7,7 @@ import jpeg from "jpeg-js";
 import type { OcrDetection } from "react-native-executorch";
 import type { ImageBuffer } from "react-native-executorch/cv";
 import type { Board, Point } from "./board";
-import { findInk, toGray, type Gray } from "./vision/ink";
+import { findInk, toGray, type Gray, type Ink } from "./vision/ink";
 import { buildBoard, fixScales, looksLikeText, NUMBER, splitNumbers, SURE, unreadMarks, withCloserLook, type Mark, type Text } from "./vision/scene";
 
 // The OCR model reads small handwriting better from a larger image; the ink pass
@@ -23,6 +23,8 @@ export type Reading = {
   photo: { uri: string; width: number; height: number } | null;
   texts: Text[];
   timings: { step: string; ms: number }[];
+  // Retained for instant (<5ms) progressive re-builds when live VLM refines OCR/labels.
+  ink?: Ink;
 };
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -132,7 +134,7 @@ export async function readPhoto(
   }
   lap("Baca angka di sumbu");
 
-  return { board, photo: { uri: image.uri, width: decoded.width, height: decoded.height }, texts, timings };
+  return { board, photo: { uri: image.uri, width: decoded.width, height: decoded.height }, texts, timings, ink };
 }
 
 // The reader misses small lone numbers on an axis's scale (seen on a tester's
@@ -144,7 +146,7 @@ export async function readPhoto(
 // never clipped, and the axis line itself is masked out in the zoomed crop so
 // horizontal tick marks ("-|") do not merge with numbers as a trailing "7".
 const ZOOM = 3;
-const BAND = 0.085; // of the picture's longer side, on each side of the axis
+const BAND = 0.095; // of the picture's longer side, on each side of the axis
 // A mark read on its own is shown about this tall, in px: big for the reader.
 const MARK_HEIGHT = 48;
 // One number, or negative numbers run together ("-2-1").
@@ -153,7 +155,16 @@ const NUMBERS = /^(?:[-−–—]?\d+(?:[.,]\d+)?)+$/;
 // Paints over the axis line in a zoomed RGBA crop with the crop's median
 // background colour so tick-axis corners ("-|") do not merge into adjacent
 // scale numbers (e.g. "0.2" + "-|" being read as "0.27").
-function maskAxisLine(data: Uint8Array, width: number, height: number, a: Point, b: Point, radius: number) {
+function maskAxisAndTicks(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  a: Point,
+  b: Point,
+  radius: number,
+  tickReach: number,
+  maxTickThickness: number,
+) {
   const rs: number[] = [];
   const gs: number[] = [];
   const bs: number[] = [];
@@ -169,11 +180,82 @@ function maskAxisLine(data: Uint8Array, width: number, height: number, a: Point,
   const bgR = rs[rs.length >> 1] ?? 220;
   const bgG = gs[gs.length >> 1] ?? 220;
   const bgB = bs[bs.length >> 1] ?? 220;
+  const bgLuma = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
 
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lenSq = dx * dx + dy * dy;
   if (lenSq < 1) return;
+  const len = Math.sqrt(lenSq);
+  const ux = dx / len;
+  const uy = dy / len;
+
+  const darkAt = (x: number, y: number) => {
+    const idx = (y * width + x) * 4;
+    const luma = 0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]!;
+    return luma < bgLuma - 28;
+  };
+  const paintBg = (x: number, y: number) => {
+    const idx = (y * width + x) * 4;
+    data[idx] = bgR;
+    data[idx + 1] = bgG;
+    data[idx + 2] = bgB;
+  };
+
+  // 1. Identify and erase thin tick stubs attached to the axis shaft (within
+  //    tickReach perpendicular px) before painting over the shaft itself.
+  const corridor = radius + tickReach;
+  const cx0 = Math.max(0, Math.floor(Math.min(a.x, b.x) - corridor));
+  const cx1 = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x) + corridor));
+  const cy0 = Math.max(0, Math.floor(Math.min(a.y, b.y) - corridor));
+  const cy1 = Math.min(height - 1, Math.ceil(Math.max(a.y, b.y) + corridor));
+  const cw = cx1 - cx0 + 1;
+  const ch = cy1 - cy0 + 1;
+  if (cw > 0 && ch > 0) {
+    const visited = new Uint8Array(cw * ch);
+    const perpOf = (x: number, y: number) => -(x - a.x) * uy + (y - a.y) * ux;
+    const alongOf = (x: number, y: number) => (x - a.x) * ux + (y - a.y) * uy;
+    const seedBand = radius + 2;
+
+    for (let y = cy0; y <= cy1; y++) {
+      for (let x = cx0; x <= cx1; x++) {
+        const li = (y - cy0) * cw + (x - cx0);
+        if (visited[li]) continue;
+        const pAbs = Math.abs(perpOf(x, y));
+        if (pAbs < radius - 1 || pAbs > seedBand || !darkAt(x, y)) continue;
+        // BFS outward from the axis boundary along connected dark pixels inside tickReach.
+        const queue: number[] = [x, y];
+        visited[li] = 1;
+        const stub: number[] = [];
+        let minAlong = alongOf(x, y);
+        let maxAlong = minAlong;
+        for (let q = 0; q < queue.length; q += 2) {
+          const qx = queue[q]!;
+          const qy = queue[q + 1]!;
+          stub.push(qx, qy);
+          const al = alongOf(qx, qy);
+          if (al < minAlong) minAlong = al;
+          if (al > maxAlong) maxAlong = al;
+          for (let ny = Math.max(cy0, qy - 1); ny <= Math.min(cy1, qy + 1); ny++) {
+            for (let nx = Math.max(cx0, qx - 1); nx <= Math.min(cx1, qx + 1); nx++) {
+              const nli = (ny - cy0) * cw + (nx - cx0);
+              if (visited[nli]) continue;
+              const npAbs = Math.abs(perpOf(nx, ny));
+              if (npAbs < radius - 1 || npAbs > corridor || !darkAt(nx, ny)) continue;
+              visited[nli] = 1;
+              queue.push(nx, ny);
+            }
+          }
+        }
+        // Erase only thin stubs (ticks), leaving tall digits that happen to brush the axis.
+        if (maxAlong - minAlong <= maxTickThickness) {
+          for (let k = 0; k < stub.length; k += 2) paintBg(stub[k]!, stub[k + 1]!);
+        }
+      }
+    }
+  }
+
+  // 2. Paint over the axis shaft itself.
   const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x) - radius));
   const x1 = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x) + radius));
   const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y) - radius));
@@ -184,12 +266,7 @@ function maskAxisLine(data: Uint8Array, width: number, height: number, a: Point,
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / lenSq));
       const px = a.x + t * dx;
       const py = a.y + t * dy;
-      if ((x - px) ** 2 + (y - py) ** 2 <= rSq) {
-        const idx = (y * width + x) * 4;
-        data[idx] = bgR;
-        data[idx + 1] = bgG;
-        data[idx + 2] = bgB;
-      }
+      if ((x - px) ** 2 + (y - py) ** 2 <= rSq) paintBg(x, y);
     }
   }
 }
@@ -241,8 +318,11 @@ async function readPart(
   const data = new Uint8Array(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength);
   if (maskAxis) {
     const toZoom = (p: Point) => ({ x: ((p.x - x) / width) * decoded.width, y: ((p.y - y) / height) * decoded.height });
-    const radius = Math.max(4, Math.round((decoded.width / width) * 5));
-    maskAxisLine(data, decoded.width, decoded.height, toZoom(maskAxis.a), toZoom(maskAxis.b), radius);
+    const zoomFactor = decoded.width / width;
+    const radius = Math.max(5, Math.round(zoomFactor * 6));
+    const tickReach = Math.round(zoomFactor * 18);
+    const maxTickThickness = Math.round(zoomFactor * 11);
+    maskAxisAndTicks(data, decoded.width, decoded.height, toZoom(maskAxis.a), toZoom(maskAxis.b), radius, tickReach, maxTickThickness);
   }
   const found = await recognize({ data, width: decoded.width, height: decoded.height, format: "rgba", layout: "hwc" });
   const back = width / decoded.width; // reader pixels per zoomed pixel
