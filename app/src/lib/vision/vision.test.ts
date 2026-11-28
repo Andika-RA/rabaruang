@@ -213,6 +213,9 @@ describe("buildBoard", () => {
     const unsure = result.marks.find((m) => m.label === "h4rg?");
     expect(unsure?.spoken).toBe("Tulisan tidak terbaca");
     expect(unsure?.keywords).toEqual([]);
+    // Flagged as data, so the canvas never has to compare spoken strings.
+    expect(unsure?.uncertain).toBe(true);
+    expect(result.marks.find((m) => m.label === "B")?.uncertain).toBeFalsy();
     expect(result.uncertain).toBe("Ada satu tulisan yang tidak terbaca dengan yakin.");
   });
 

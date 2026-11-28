@@ -1,13 +1,19 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
-import { Button, colors } from "../components/ui";
-import { boardShape } from "../lib/board";
+import { AccessibilityInfo, AppState, Linking, StyleSheet, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+import { boardShape, isNewBoard } from "../lib/board";
 import { forget, readPhoto, smallGray, type Reading } from "../lib/read-board";
 import { speak } from "../lib/sound";
-import { getRecognizer } from "../lib/store";
+import { getRecognizer, setNumbers, setReading as keepReading } from "../lib/store";
 import { checkFrame, inkChanged, judge, LIMITS, moved, needsReread, settled, type FrameCheck, type FrameState } from "../lib/vision/frame";
+import { Button, CameraStatus, Chip, IconButton } from "../ui/components";
+import { appear, EASE_OUT, useLessMotion } from "../ui/motion";
+import { t, type, themed } from "../ui/theme";
 import { BoardView, type Mode } from "./board";
 
 // Before the first reading: guide the camera. After it: watch the board.
@@ -27,7 +33,7 @@ const WATCH: Record<Watch, string> = {
   dipantau: "Papan dipantau.",
   membaca: "Membaca perubahan papan…",
   diperbarui: "Papan diperbarui. Tetap dipantau.",
-  menunggu: "Papan berubah. Diperbarui saat jari diangkat.",
+  menunggu: "Papan berubah. Ketuk Muat papan baru untuk memuatnya.",
   lepas: "Papan tidak terlihat. Perubahan tidak dipantau. Papan terakhir tetap bisa dijelajahi.",
 };
 const REPEAT_MS = 6000; // repeat an unchanged aiming hint this often
@@ -53,8 +59,28 @@ function pickSize(sizes: string[]) {
   return (pool.find((p) => p.long >= 1280) ?? pool.at(-1))?.s;
 }
 
+// The status chip shown on the board while the camera watches it.
+const WATCH_CHIP: Record<Watch, { kind: "tealPulse" | "tealStill" | "amber" | "off"; label: string }> = {
+  dipantau: { kind: "tealPulse", label: "Dipantau" },
+  membaca: { kind: "tealPulse", label: "Membaca…" },
+  diperbarui: { kind: "tealStill", label: "Diperbarui" },
+  menunggu: { kind: "amber", label: "Papan berubah" },
+  lepas: { kind: "off", label: "Tidak dipantau" },
+};
+
 export default function Live() {
-  const [permission, requestPermission] = useCameraPermissions();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const startMode: Mode = params.mode === "sorot" ? "sorot" : "raba";
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
+  // Back from Android's settings (after "Buka Pengaturan"): check again, so a
+  // camera turned on there is picked up without leaving this screen.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") getPermission();
+    });
+    return () => sub.remove();
+  }, [getPermission]);
   const camera = useRef<CameraView>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [pictureSize, setPictureSize] = useState<string | undefined>();
@@ -69,13 +95,47 @@ export default function Live() {
   const [watch, setWatch] = useState<Watch>("dipantau");
   const current = useRef<Reading | null>(null);
   const waiting = useRef<Reading | null>(null);
-  const mode = useRef<Mode>("raba");
-  const touching = useRef(false);
-  const applyRef = useRef<(next: Reading) => void>(() => {});
-
+  const mode = useRef<Mode>(startMode);
+  // While the board is explored, status lines go through TalkBack when it is
+  // on, so the two voices never talk over each other. Aiming hints still speak.
+  const screenReader = useRef(false);
   useEffect(() => {
-    if (permission && !permission.granted && permission.canAskAgain) requestPermission();
-  }, [permission, requestPermission]);
+    AccessibilityInfo.isScreenReaderEnabled().then((on) => (screenReader.current = on));
+    const sub = AccessibilityInfo.addEventListener("screenReaderChanged", (on) => (screenReader.current = on));
+    return () => sub.remove();
+  }, []);
+  const touchingRef = useRef(false);
+  const applyRef = useRef<(next: Reading) => void>(() => {});
+  const showRef = useRef<(next: Watch) => void>(() => {});
+  const announceRef = useRef<(text: string) => void>(() => {});
+  // The "Ada papan baru" card and its spoken hint come together, never while a
+  // finger is on the board (the card changes the layout under it).
+  const showNewBoard = (next: Reading) => {
+    setNewBoard(next);
+    announceRef.current("Papan berubah. Ketuk Muat papan baru untuk memuatnya.");
+  };
+  // In Raba a newer board never replaces the one under the student's finger by
+  // itself: it waits for "Muat papan baru". A board put off with "Nanti" is
+  // remembered, so the next re-read does not offer it again.
+  const dismissed = useRef(new Set<string>());
+  const [newBoard, setNewBoard] = useState<Reading | null>(null);
+  const accept = () => {
+    const next = waiting.current;
+    setNewBoard(null);
+    if (next) applyRef.current(next);
+  };
+  const putOff = () => {
+    const next = waiting.current;
+    setNewBoard(null);
+    if (!next) return;
+    dismissed.current.add(boardShape(next.board));
+    waiting.current = null;
+    if (next.photo) forget(next.photo.uri);
+    showRef.current("dipantau");
+  };
+
+  // The camera is asked for from the explainer's button, never on mount: the
+  // student reads why first, and a "deny" does not bring the dialog back.
 
   useEffect(() => {
     if (!cameraReady) return;
@@ -107,7 +167,10 @@ export default function Live() {
       const now = Date.now();
       if (text === announced.text && (!repeat || now - announced.at < REPEAT_MS)) return;
       announced = { text, at: now };
-      if (mode.current !== "sorot") speak(text);
+      if (mode.current === "sorot") return;
+      // One voice: through TalkBack when it is on, otherwise the app speaks.
+      if (screenReader.current) AccessibilityInfo.announceForAccessibility(text);
+      else speak(text);
     };
     const show = (next: Watch) => {
       if (next === watching) return;
@@ -123,7 +186,7 @@ export default function Live() {
     const step = async () => {
       // A finger on the board: no change is applied now anyway, so the camera
       // rests until it lifts.
-      if (current.current && touching.current) return;
+      if (current.current && touchingRef.current) return;
       const recognize = getRecognizer();
       if (!recognize) throw new Error("Model baca tulisan belum siap. Kembali dan tunggu sampai siap.");
       const picture = await camera.current?.takePictureAsync({ quality: 0.8, shutterSound: false });
@@ -137,6 +200,7 @@ export default function Live() {
         steady = result.steady;
         setCheck(frame);
         setChecks((n) => n + 1);
+        setNumbers(`tajam ${frame.sharpness.toFixed(0)} · tinta ${(frame.ink * 100).toFixed(1)}% · gerak ${(frame.change * 100).toFixed(0)}%`);
         const now = Date.now();
 
         if (!current.current) {
@@ -158,6 +222,7 @@ export default function Live() {
             return;
           }
           current.current = first;
+          keepReading(first);
           if (__DEV__) console.log("RabaRuang board:", first.board.summary);
           inks = [frame.ink];
           inkAtRead = frame.ink;
@@ -180,7 +245,7 @@ export default function Live() {
         // readable, and a view caught mid-move is not applied: it fails the
         // still-frame or the two-reading check below.
         seenAt = now;
-        if (watching === "lepas") show("dipantau");
+        if (watching === "lepas") show(waiting.current ? "menunggu" : "dipantau");
         inks = [...inks, frame.ink].slice(-LIMITS.inkFrames);
         moves = [...moves, moved(frame.places, placesAtRead)].slice(-LIMITS.inkFrames);
         const inkNow = settled(inks);
@@ -197,7 +262,7 @@ export default function Live() {
           }
           drop(next);
         }
-        if (touching.current || waiting.current) return;
+        if (touchingRef.current || waiting.current) return;
         const confirming = candidate !== "" && now - readAt >= LIMITS.rereadMinMs;
         if (!confirming && !needsReread(changed, now - readAt)) return;
         const before = watching;
@@ -223,7 +288,7 @@ export default function Live() {
         // then the second reading confirms it.
         const shape = next.board.found ? boardShape(next.board) : "";
         const known = boardShape(current.current.board);
-        const different = shape !== "" && shape !== known;
+        const different = isNewBoard(shape, known, dismissed.current);
         if (different && shape === candidate) {
           candidate = "";
           offer(next);
@@ -255,19 +320,25 @@ export default function Live() {
       }
     })();
 
-    // Shown now, or once the finger lifts.
+    // Sorot applies a new board at once (nothing is under a finger there).
+    // Raba holds it until the student loads it.
     const offer = (next: Reading) => {
-      if (touching.current) {
-        waiting.current = next;
-        show("menunggu");
-      } else {
-        applyRef.current(next);
-      }
+      if (mode.current === "sorot") return applyRef.current(next);
+      if (waiting.current && waiting.current !== next) drop(waiting.current);
+      waiting.current = next;
+      // The card appears once the finger lifts: it changes the layout, and the
+      // board must not move under the finger.
+      show("menunggu");
+      if (!touchingRef.current) showNewBoard(next);
     };
+    showRef.current = show;
+    announceRef.current = announce;
 
     applyRef.current = (next: Reading) => {
       const old = current.current;
       current.current = next;
+      keepReading(next);
+      dismissed.current.clear(); // put-off boards were relative to the old one
       if (__DEV__) console.log("RabaRuang board:", next.board.summary);
       waiting.current = null;
       setReading(next);
@@ -288,9 +359,19 @@ export default function Live() {
   if (!permission) return null;
   if (!permission.granted) {
     return (
-      <View style={styles.page}>
-        <Text style={styles.text}>RabaRuang perlu izin kamera untuk membaca papan. Gambar tidak dikirim ke mana pun.</Text>
-        <Button label="Izinkan kamera" onPress={requestPermission} />
+      <View style={[styles().page, { paddingTop: insets.top + 60, paddingBottom: insets.bottom + 24 }]}>
+        <Text style={[type.heading, { color: t.text1 }]} accessibilityRole="header">
+          RabaRuang perlu kamera untuk membaca papan
+        </Text>
+        <Text style={[type.lead, { color: t.text2 }]}>Gambar diproses di ponsel, tidak dikirim ke mana pun, dan dihapus setelah dibaca.</Text>
+        {!permission.canAskAgain ? <Text style={[type.lead, { color: t.warnText }]}>Izin kamera ditolak. Nyalakan di Pengaturan › Aplikasi › RabaRuang › Izin.</Text> : null}
+        <View style={{ flex: 1 }} />
+        {permission.canAskAgain ? (
+          <Button type="primary" label="Izinkan kamera" onPress={requestPermission} />
+        ) : (
+          <Button type="primary" label="Buka Pengaturan" onPress={() => Linking.openSettings()} />
+        )}
+        <Button type="ghost" label="Kembali" onPress={() => router.back()} />
       </View>
     );
   }
@@ -298,15 +379,24 @@ export default function Live() {
   const numbers = check
     ? `Cek ke-${checks} · tajam ${check.sharpness.toFixed(0)} · tinta ${(check.ink * 100).toFixed(1)}% · gerak ${(check.change * 100).toFixed(0)}%`
     : "Menyiapkan kamera…";
+  const found = aim === "siap" || aim === "membaca";
+  const tone = aim === "tidak terbaca" ? "warn" : found ? "active" : "hint";
+  const chip = WATCH_CHIP[watch];
 
   // The camera stays mounted in the same place for the whole session: full
-  // screen while aiming, a small preview while the board is explored.
+  // screen while aiming, then small and hidden behind the board while it keeps
+  // watching. Only its style changes, so it is never remounted.
   return (
-    <View style={styles.fill}>
-      <View style={reading ? styles.bar : styles.fill}>
+    <View style={styles().fill}>
+      <View
+        style={reading ? styles().hidden : styles().fill}
+        pointerEvents="none"
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+      >
         <CameraView
           ref={camera}
-          style={reading ? styles.preview : styles.fill}
+          style={styles().fill}
           facing="back"
           animateShutter={false}
           pictureSize={pictureSize}
@@ -315,49 +405,83 @@ export default function Live() {
             setPictureSize(pickSize(sizes));
             setCameraReady(true);
           }}
-          accessible
-          accessibilityLabel={reading ? WATCH[watch] : AIM[aim]}
         />
-        {reading ? (
-          <View style={styles.status} accessibilityLiveRegion="polite">
-            <Text style={[styles.watch, watch === "lepas" && styles.bad]}>{WATCH[watch]}</Text>
-            {error ? <Text style={[styles.numbers, styles.bad]}>{error}</Text> : null}
-          </View>
-        ) : null}
       </View>
 
       {reading ? (
-        <BoardView
-          reading={reading}
-          onMode={(m) => (mode.current = m)}
-          onTouching={(t) => {
-            touching.current = t;
-            if (!t && waiting.current) applyRef.current(waiting.current);
-          }}
-          footer={<Text style={styles.numbers}>{numbers}</Text>}
-        />
+        // The board fades in over the camera, then draws itself.
+        <Animated.View entering={appear} style={StyleSheet.absoluteFill}>
+          <BoardView
+            reading={reading}
+            mode={startMode}
+            chip={<Chip kind={chip.kind} label={chip.label} icon={chip.kind === "amber" ? "warning" : undefined} />}
+            notice={error ? <Text style={[type.small, styles().error]}>{error}</Text> : null}
+            pending={newBoard ? { onLoad: accept, onLater: putOff } : null}
+            onTouching={(touching) => {
+              touchingRef.current = touching;
+              if (!touching && waiting.current && !newBoard) showNewBoard(waiting.current);
+            }}
+          />
+        </Animated.View>
       ) : (
-        <View style={styles.panel}>
-          <Text style={styles.state}>{AIM[aim]}</Text>
-          <Text style={styles.numbers}>{numbers}</Text>
-          {error ? <Text style={[styles.numbers, styles.bad]}>{error}</Text> : null}
-          <Button label="Batal" onPress={() => router.back()} quiet />
+        <View style={[StyleSheet.absoluteFill, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
+          {/* The camera picture is always dark-framed, whatever the theme. */}
+          <StatusBar style="light" />
+          <View style={styles().cameraTop}>
+            <IconButton icon="close" label="Tutup kamera" onCamera onPress={() => router.back()} />
+            <Chip kind="neutral" icon="camera" label="Kamera aktif · offline" />
+          </View>
+          <FrameGuide found={found} />
+          <View style={styles().cameraBottom}>
+            <CameraStatus
+              tone={tone}
+              kicker={startMode === "sorot" ? "Status" : "Diucapkan"}
+              title={AIM[aim]}
+              detail={error || (found ? "Tahan ponsel tetap diam" : undefined)}
+              busy={aim === "membaca"}
+            />
+            {__DEV__ ? <Text style={[type.small, { color: t.text4 }]}>{numbers}</Text> : null}
+          </View>
         </View>
       )}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+// Corner guides: white while searching, teal once a board is found, when they
+// also close in a little, like a camera locking focus.
+function FrameGuide({ found }: { found: boolean }) {
+  const less = useLessMotion();
+  return (
+    <Animated.View
+      style={[styles().guide, { transform: [{ scale: found || less ? 1 : 1.04 }], transitionProperty: "transform", transitionDuration: 260, transitionTimingFunction: EASE_OUT }]}
+      pointerEvents="none"
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Svg width="100%" height="100%" viewBox="0 0 324 290" preserveAspectRatio="none">
+        <Path
+          d="M4 36V4h32M288 4h32v32M320 254v32h-32M36 286H4v-32"
+          stroke={found ? t.point : "#FFFFFF"}
+          strokeOpacity={found ? 1 : 0.55}
+          strokeWidth={4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+const styles = themed(() =>
+  StyleSheet.create({
   fill: { flex: 1 },
-  page: { flex: 1, padding: 16, gap: 16, backgroundColor: colors.page },
-  text: { fontSize: 18, color: colors.ink, lineHeight: 26 },
-  panel: { position: "absolute", left: 0, right: 0, bottom: 0, padding: 16, gap: 8, backgroundColor: "rgba(255,255,255,0.94)" },
-  state: { fontSize: 22, fontWeight: "700", color: colors.ink },
-  bar: { flexDirection: "row", gap: 12, padding: 12, paddingBottom: 0, backgroundColor: colors.page },
-  preview: { width: 72, height: 96, borderRadius: 8, overflow: "hidden" },
-  status: { flex: 1, gap: 8, justifyContent: "center" },
-  watch: { fontSize: 16, fontWeight: "700", color: colors.ink },
-  numbers: { fontSize: 14, color: colors.muted },
-  bad: { color: colors.danger },
-});
+  page: { flex: 1, gap: 12, paddingHorizontal: 20, backgroundColor: t.bg },
+  hidden: { position: "absolute", left: 0, top: 0, width: 72, height: 96 },
+  cameraTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 6 },
+  guide: { flex: 1, marginHorizontal: 18, marginVertical: 40 },
+  cameraBottom: { gap: 8, paddingHorizontal: 16 },
+  error: { color: t.dangerText, paddingHorizontal: 16, paddingBottom: 8 },
+  }),
+);

@@ -23,6 +23,8 @@ export type BoardMark = {
   w: number;
   h: number;
   keywords: string[];
+  // The text model was not sure of this writing; it is spoken as unreadable.
+  uncertain?: boolean;
 };
 
 // A word read on the board that belongs to a part (an axis name, the writing
@@ -107,27 +109,49 @@ export const fixCaption = (text: string) =>
 const normalize = (text: string) =>
   ` ${text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim()} `;
 
+// phrase: the words in the sentence that named the part (or pointed), as heard,
+// so the caption can mark exactly those words.
 export type Match =
-  | { element: BoardElement; how: "named" }
-  | { element: null; how: "pointing" | "none" };
+  | { element: BoardElement; how: "named"; phrase: string }
+  | { element: null; how: "pointing"; phrase: string }
+  | { element: null; how: "none"; phrase?: undefined };
+
+// The words of `name` as they appear in `sentence`, keeping the speaker's case.
+// Whole words only: "ini" must not be found inside "lainnya" or "Kini".
+// Words of a name may be split by punctuation as well as spaces ("titik, B"),
+// since matching ignores punctuation too.
+const wholeWord = (name: string) =>
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])${name
+      .trim()
+      .split(/\s+/)
+      .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("[\\s\\p{P}]+")}(?![\\p{L}\\p{N}])`,
+    "iu",
+  );
+const heard = (sentence: string, name: string) => sentence.match(wholeWord(name))?.[0] ?? name;
+
+// Where `phrase` stands in `text` as a whole word, or -1. The caption marks it there.
+export const findPhrase = (text: string, phrase: string) => text.search(wholeWord(phrase));
 
 // Picks the part of the board a sentence is about. "pointing" means the lecturer
 // said something like "ini" with no name, so the words alone cannot say where.
 export function matchSentence(board: Board, sentence: string): Match {
   const text = normalize(sentence);
-  let best: BoardElement | null = null;
+  let best: { element: BoardElement; name: string } | null = null;
   let bestScore = 0;
   for (const element of [...board.marks, ...board.lines]) {
-    const names = [...element.keywords, element.label].filter((name) => name.trim().length > 1);
-    const score = names.reduce((sum, name) => sum + (text.includes(normalize(name)) ? name.length : 0), 0);
+    const names = [...element.keywords, element.label].filter((name) => name.trim().length > 1 && text.includes(normalize(name)));
+    const score = names.reduce((sum, name) => sum + name.length, 0);
     if (score > bestScore) {
-      best = element;
+      const longest = names.reduce((a, b) => (b.length > a.length ? b : a));
+      best = { element, name: longest };
       bestScore = score;
     }
   }
-  if (best) return { element: best, how: "named" };
-  const pointing = POINTING_WORDS.some((word) => text.includes(` ${word} `));
-  return { element: null, how: pointing ? "pointing" : "none" };
+  if (best) return { element: best.element, how: "named", phrase: heard(sentence, best.name) };
+  const pointing = POINTING_WORDS.find((word) => text.includes(` ${word} `));
+  return pointing ? { element: null, how: "pointing", phrase: heard(sentence, pointing) } : { element: null, how: "none" };
 }
 
 export type ProjectedLine = { source: BoardLine; points: Point[] };
@@ -177,3 +201,36 @@ export function hitTest(view: View, x: number, y: number, tolerance: number): Bo
   }
   return null;
 }
+
+// A board part for the native Raba canvas (modules/raba-touch), in the view's
+// dp. Lines carry their points flattened (x0, y0, x1, y1, …).
+export type CanvasNode = {
+  id: string;
+  label: string;
+  kind: "line" | "mark";
+  role?: BoardLine["role"];
+  points?: number[];
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+};
+const ROLE_ORDER_TALKBACK = { axis: 0, curve: 1, link: 2 } as const;
+
+// What TalkBack can reach on the canvas, in swipe order: axes, then curves,
+// then labelled parts left to right. Labels come last on purpose: TalkBack
+// reaches them last, after the lines that frame them.
+export function rabaNodes(view: View): CanvasNode[] {
+  const lines = [...view.lines]
+    .sort((a, b) => ROLE_ORDER_TALKBACK[a.source.role] - ROLE_ORDER_TALKBACK[b.source.role])
+    .map((l): CanvasNode => ({ id: l.source.id, label: l.source.label, kind: "line", role: l.source.role, points: l.points.flatMap((p) => [p.x, p.y]) }));
+  const marks = [...view.marks]
+    .sort((a, b) => a.x - b.x)
+    .map((m): CanvasNode => ({ id: m.source.id, label: m.source.spoken, kind: "mark", x: m.x, y: m.y, w: m.w, h: m.h }));
+  return [...lines, ...marks];
+}
+
+// Whether a freshly read board should be offered to the student: it must be a
+// real drawing, differ from the one being explored, and not be one they
+// already put off with "Nanti" (or the camera would offer it every re-read).
+export const isNewBoard = (shape: string, known: string, dismissed: ReadonlySet<string>) => shape !== "" && shape !== known && !dismissed.has(shape);

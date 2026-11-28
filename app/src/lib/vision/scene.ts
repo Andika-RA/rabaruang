@@ -627,6 +627,7 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
         kind: point ? "point" : "text",
         ...box(t.rect),
         keywords: sure(t) ? (point ? [`titik ${text.toLowerCase()}`, text.toLowerCase()] : [text.toLowerCase()]) : [],
+        ...(sure(t) ? {} : { uncertain: true }),
       });
     });
 
