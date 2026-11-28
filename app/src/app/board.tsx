@@ -12,6 +12,7 @@ import { getPrefs, usePrefs } from "../lib/use-prefs";
 import type { Reading } from "../lib/read-board";
 import { buzz, playTone, restTone, say, speak, stopTone } from "../lib/sound";
 import { getReading } from "../lib/store";
+import { explainBoardWithLocalVlm } from "../lib/vlm";
 import { BoardPhoto } from "../ui/BoardPhoto";
 import { Button, Chip, Press, ReadoutCard, TopBar } from "../ui/components";
 import { Icon } from "../ui/icons";
@@ -170,8 +171,10 @@ export function BoardView(props: {
         <Animated.View key="readout" entering={appear} style={styles().bottom}>
           {board.analysis ? (
             <AnalysisPanel
+              reading={reading}
               analysis={board.analysis}
               activeId={shown?.id ?? null}
+              screenReader={!!screenReader}
               onSelectPoint={(id) => {
                 const target = board.marks.find((m) => m.id === id) ?? null;
                 setActive(target);
@@ -193,27 +196,99 @@ export function BoardView(props: {
   );
 }
 
-// Compact, collapsible graph interpretation panel showing curve shape,
-// interactive calibrated point chips, and detailed Indonesian insights.
+const ANALYSIS_KICKER: Record<NonNullable<BoardAnalysis["category"]>, string> = {
+  graph: "INTERPRETASI GRAFIK",
+  geometry: "INTERPRETASI GEOMETRI",
+  flowchart: "INTERPRETASI ALUR",
+  formula: "INTERPRETASI RUMUS",
+  diagram: "INTERPRETASI PAPAN",
+};
+
+// Compact, collapsible general-STEM interpretation panel showing detected
+// structure, interactive element chips, deterministic insights, and an optional
+// lazy-loaded on-device VLM (LFM 2.5 VL 450M) explanation button.
 function AnalysisPanel(props: {
+  reading: Reading;
   analysis: BoardAnalysis;
   activeId: string | null;
+  screenReader: boolean;
   onSelectPoint: (id: string) => void;
 }) {
-  const { analysis, activeId, onSelectPoint } = props;
+  const { reading, analysis, activeId, screenReader, onSelectPoint } = props;
   const [expanded, setExpanded] = useState(false);
+  const [aiState, setAiState] = useState<"idle" | "downloading" | "thinking" | "ready" | "error">("idle");
+  const [aiProgress, setAiProgress] = useState(0);
+  const [aiText, setAiText] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Reset and abort any in-flight VLM request when switching boards or unmounting.
+  useEffect(() => {
+    setAiState("idle");
+    setAiText("");
+    setAiProgress(0);
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [reading]);
+
+  const runLocalAi = async () => {
+    if (!reading.photo) return;
+    if (aiState === "downloading" || aiState === "thinking") {
+      abortRef.current?.abort();
+      setAiState("idle");
+      return;
+    }
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setExpanded(true);
+    setAiState("downloading");
+    setAiProgress(0);
+    setAiText("");
+    try {
+      const answer = await explainBoardWithLocalVlm({
+        photoUri: reading.photo.uri,
+        board: reading.board,
+        texts: reading.texts,
+        signal: ctrl.signal,
+        onProgress: (pct) => {
+          setAiProgress(pct);
+          if (pct >= 100) setAiState("thinking");
+        },
+        onToken: (partial) => {
+          setAiState("thinking");
+          setAiText(partial);
+        },
+      });
+      if (ctrl.signal.aborted) return;
+      setAiText(answer || "Model tidak menghasilkan penjelasan tambahan.");
+      setAiState("ready");
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      setAiText(`AI lokal belum dapat dijalankan (${String(e)}). Interpretasi deterministik tetap aktif.`);
+      setAiState("error");
+    }
+  };
+
+  const speakAi = () => {
+    if (!aiText) return;
+    if (screenReader) AccessibilityInfo.announceForAccessibility(aiText);
+    else speak(aiText);
+  };
+
+  const kicker = ANALYSIS_KICKER[analysis.category ?? "graph"];
   const s = styles();
   return (
     <View style={s.analysisCard}>
       <Press
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`Interpretasi grafik. ${analysis.shape}. Ketuk untuk ${expanded ? "menutup" : "melihat"} detail.`}
+        accessibilityLabel={`${kicker}. ${analysis.shape}. Ketuk untuk ${expanded ? "menutup" : "melihat"} detail.`}
         onPress={() => setExpanded((v) => !v)}
         style={s.analysisHead}
       >
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[type.kicker, { color: t.pointText }]}>INTERPRETASI GRAFIK</Text>
+          <Text style={[type.kicker, { color: t.pointText }]}>{kicker}</Text>
           <Text style={[type.label, { color: t.text1, fontSize: 15 }]} numberOfLines={2}>
             {analysis.shape}
           </Text>
@@ -247,13 +322,44 @@ function AnalysisPanel(props: {
         </ScrollView>
       ) : null}
 
-      {expanded && analysis.insights.length ? (
+      {expanded ? (
         <ScrollView style={s.insightScroll} contentContainerStyle={s.insightList} nestedScrollEnabled>
           {analysis.insights.map((line, i) => (
             <Text key={i} style={[type.small, { color: t.text2, lineHeight: 20 }]}>
               {`• ${line}`}
             </Text>
           ))}
+          {reading.photo ? (
+            <View style={s.aiBox}>
+              <View style={s.aiRow}>
+                <Press
+                  accessibilityRole="button"
+                  onPress={runLocalAi}
+                  style={s.aiBtn}
+                >
+                  <Text style={[type.small, { color: t.pointText, fontWeight: "700" }]}>
+                    {aiState === "downloading"
+                      ? `Mengunduh AI lokal… ${aiProgress}% (Batal)`
+                      : aiState === "thinking"
+                        ? "Menganalisis papan… (Hentikan)"
+                        : aiState === "ready"
+                          ? "Ulangi analisis AI lokal"
+                          : "Jelaskan lebih dalam (AI lokal · 450M)"}
+                  </Text>
+                </Press>
+                {aiState === "ready" && aiText ? (
+                  <Press accessibilityRole="button" onPress={speakAi} style={s.aiSpeakBtn}>
+                    <Text style={[type.small, { color: t.primaryText, fontWeight: "700" }]}>Bacakan</Text>
+                  </Press>
+                ) : null}
+              </View>
+              {aiText ? (
+                <Text style={[type.small, { color: aiState === "error" ? t.warnText : t.text1, lineHeight: 20 }]}>
+                  {aiText}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
         </ScrollView>
       ) : null}
     </View>
@@ -535,7 +641,11 @@ const styles = themed(() =>
     pointPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.line, gap: 1 },
     pointPillAccent: { borderColor: t.point },
     pointPillActive: { backgroundColor: t.primary, borderColor: t.primaryRing },
-    insightScroll: { maxHeight: 140 },
-    insightList: { gap: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: t.line },
+    insightScroll: { maxHeight: 180 },
+    insightList: { gap: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: t.line },
+    aiBox: { marginTop: 4, paddingTop: 8, borderTopWidth: 1, borderTopColor: t.line, gap: 6 },
+    aiRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" },
+    aiBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.point },
+    aiSpeakBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.lineStrong },
   }),
 );

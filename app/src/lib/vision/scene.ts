@@ -2,7 +2,7 @@
 // Output coordinates are 0-1000 of the image, like the web prototype.
 
 import { boardCoordinate, formatCoordinate, formatNumberId, type AxisScale, type AxisTick, type Board, type BoardAnalysis, type BoardCalibration, type BoardLabel, type BoardLine, type BoardMark, type Point } from "../board";
-import { analyzeGraph, pointPhase, smoothPolyline, type PlottedInput } from "./interpret";
+import { analyzeGeneralBoard, analyzeGraph, FORMULA_RE, pointPhase, smoothPolyline, type PlottedInput } from "./interpret";
 import { components, inkMask, type Gray, type Ink, type Rect, type Segment } from "./ink";
 
 export type Text = { text: string; confidence: number; rect: Rect };
@@ -988,20 +988,32 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
   const readable = [...attached, ...said];
   const straightCount = others.length + strokes.filter((s) => s.straight).length;
   const shapeNames = [...new Set(ink.shapes.map((r) => r.name))];
-  const kind: Board["kind"] = axes ? "graph" : ink.shapes.length >= 2 ? "flowchart" : "diagram";
+  const hasFormulaText = !axes && !ink.shapes.length && !curves.length && !straightCount && readable.some((t) => FORMULA_RE.test(t));
+  const kind: Board["kind"] = axes ? "graph" : ink.shapes.length >= 2 ? "flowchart" : hasFormulaText ? "formula" : "diagram";
   const parts = [
     axes ? "dua sumbu" : "",
     curves.length ? `${count(curves.length)} kurva` : "",
     ...shapeNames.map((name) => `${count(ink.shapes.filter((r) => r.name === name).length)} ${name}`),
     straightCount ? `${count(straightCount)} garis lurus` : "",
   ].filter(Boolean);
-  const title = kind === "graph" ? "Grafik" : kind === "flowchart" ? (shapeNames.every((n) => n.startsWith("persegi")) ? "Diagram dengan kotak" : "Diagram dengan bentuk") : "Gambar di papan";
+  const title =
+    kind === "graph"
+      ? "Grafik"
+      : kind === "flowchart"
+        ? shapeNames.every((n) => n.startsWith("persegi"))
+          ? "Diagram dengan kotak"
+          : "Diagram dengan bentuk"
+        : kind === "formula"
+          ? "Rumus di papan"
+          : "Gambar di papan";
   const found = lines.length + marks.length > 0;
 
   const analysis: BoardAnalysis | undefined =
     kind === "graph" && curveInsights.length
       ? analyzeGraph({ curves: curveInsights, calibration, plottedPoints, xScaleValues, yScaleValues, np })
-      : undefined;
+      : found
+        ? analyzeGeneralBoard({ kind, lines, marks, readableTexts: readable })
+        : undefined;
 
   const interpretationText =
     analysis && calibration?.x && calibration?.y
