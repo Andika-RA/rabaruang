@@ -843,4 +843,38 @@ describe("live vision OCR cleanup & VLM refinement", () => {
     expect(yLabels).toContain("0,2");
     expect(yLabels).toContain("0,5");
   });
+
+  test("applyVlmRefinement upgrades general STEM drawings (3D solids & circuits) with clear Indonesian interpretation", () => {
+    const cubeInk = {
+      width: 500,
+      height: 500,
+      horizontal: [],
+      vertical: [],
+      strokes: [
+        { points: [{ x: 120, y: 180 }, { x: 180, y: 120 }], straight: true },
+        { points: [{ x: 320, y: 180 }, { x: 380, y: 120 }], straight: true },
+      ],
+      shapes: [
+        { name: "persegi", x: 120, y: 180, w: 200, h: 200, outline: [{ x: 120, y: 180 }, { x: 320, y: 180 }, { x: 320, y: 380 }, { x: 120, y: 380 }] },
+      ],
+    };
+    const texts: Text[] = [{ text: "6 cm", confidence: 0.92, rect: { x: 200, y: 392, w: 48, h: 22 } }];
+    const refined = applyVlmRefinement(cubeInk, texts, {
+      kind: "3d_solid",
+      title: "Kubus 3D",
+      subject: "Bangun ruang kubus dengan panjang rusuk 6 cm",
+      summaryId: "Gambar menampilkan bangun ruang kubus tiga dimensi dengan sisi depan berbentuk persegi dan rusuk miring ke belakang.",
+      insightsId: [
+        "Panjang setiap rusuk kubus adalah 6 cm.",
+        "Volume kubus dapat dihitung dengan s^3 = 216 cm^3.",
+      ],
+    });
+    expect(refined.found).toBe(true);
+    expect(refined.title).toBe("Kubus 3D");
+    expect(refined.analysis?.category).toBe("geometry");
+    expect(refined.analysis?.shape).toBe("Bangun ruang kubus dengan panjang rusuk 6 cm");
+    expect(refined.analysis?.insights[0]).toContain("bangun ruang kubus");
+    expect(refined.analysis?.insights[1]).toContain("6 cm");
+    expect(refined.analysis?.spoken).toContain("216 cm^3");
+  });
 });

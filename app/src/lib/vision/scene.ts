@@ -663,9 +663,11 @@ const isCrossMarker = (text: string) => /^[xX×+*]$/.test(text.trim());
 export type VlmHints = {
   kind?: "graph" | "3d_solid" | "2d_geometry" | "flowchart" | "circuit" | "formula" | "diagram";
   title?: string;
+  subject?: string;
   xName?: string | null;
   yName?: string | null;
   summaryId?: string;
+  insightsId?: string[];
 };
 
 const DECIMAL_LOOKALIKE = /^[oO0][.,]?[fFsSbB5lI12]$/;
@@ -1076,7 +1078,7 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
         : kind === "formula"
           ? "Rumus di papan"
           : "Gambar di papan";
-  const found = lines.length + marks.length > 0;
+  const found = lines.length + marks.length > 0 || Boolean(vlmHints?.summaryId || vlmHints?.insightsId?.length);
 
   const baseAnalysis: BoardAnalysis | undefined =
     kind === "graph" && curveInsights.length
@@ -1104,26 +1106,33 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
           ? "graph"
           : kind;
 
+  const vlmLines = [
+    ...(vlmHints?.summaryId ? [vlmHints.summaryId] : []),
+    ...(vlmHints?.insightsId ?? []),
+  ].filter((line, idx, arr) => line && arr.indexOf(line) === idx);
+  const vlmShape = vlmHints?.subject?.trim() || (vlmHints?.title && vlmHints.kind !== "graph" ? vlmHints.title.trim() : "");
+
   const analysis: BoardAnalysis | undefined = baseAnalysis
     ? {
         ...baseAnalysis,
         ...(vlmHints?.kind ? { category: vlmCategoryMap[vlmHints.kind] } : {}),
-        ...(vlmHints?.summaryId
+        ...(vlmShape ? { shape: vlmShape } : {}),
+        ...(vlmLines.length
           ? {
-              insights: [vlmHints.summaryId, ...baseAnalysis.insights],
-              spoken: `${vlmHints.summaryId} ${baseAnalysis.spoken}`.trim(),
+              insights: [...vlmLines, ...baseAnalysis.insights.filter((line) => !vlmLines.includes(line))],
+              spoken: `${vlmLines.join(" ")} ${baseAnalysis.spoken}`.trim(),
             }
           : {}),
       }
-    : vlmHints?.summaryId
+    : vlmLines.length || vlmShape
       ? {
-          category: vlmHints.kind ? vlmCategoryMap[vlmHints.kind] : "diagram",
-          shape: finalTitle,
+          category: vlmHints?.kind ? vlmCategoryMap[vlmHints.kind] : "diagram",
+          shape: vlmShape || finalTitle,
           trend: "umum",
           segments: [],
           points: [],
-          insights: [vlmHints.summaryId],
-          spoken: vlmHints.summaryId,
+          insights: vlmLines.length ? vlmLines : [vlmShape || finalTitle],
+          spoken: vlmLines.join(" ") || vlmShape || finalTitle,
         }
       : undefined;
 
