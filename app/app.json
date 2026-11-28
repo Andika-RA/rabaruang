@@ -110,6 +110,18 @@
           }
         }
       ]
-    ]
+    ],
+    "owner": "praffi",
+    "extra": {
+      "eas": {
+        "projectId": "dcc54281-6018-4ed4-95bd-a619044ea57c"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/dcc54281-6018-4ed4-95bd-a619044ea57c"
+    }
   }
 }
