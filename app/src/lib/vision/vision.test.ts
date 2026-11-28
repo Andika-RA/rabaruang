@@ -723,3 +723,51 @@ test("buildBoard produces structured Vision-Model-grade graph analysis with shap
   expect(board.analysis!.insights.length).toBeGreaterThanOrEqual(4);
   expect(board.calibration?.y?.ticks?.length).toBeGreaterThanOrEqual(3);
 });
+
+describe("general STEM analysis", () => {
+  test("flowcharts produce ordered step sequence analysis", () => {
+    const picture = board((stroke) => {
+      for (const y of [20, 115, 210]) stroke([{ x: 140, y }, { x: 260, y }, { x: 260, y: y + 60 }, { x: 140, y: y + 60 }, { x: 140, y }]);
+      stroke([{ x: 200, y: 80 }, { x: 200, y: 115 }]);
+      stroke([{ x: 200, y: 175 }, { x: 200, y: 210 }]);
+    });
+    const texts: Text[] = [
+      { text: "Mulai", confidence: 0.95, rect: { x: 175, y: 40, w: 50, h: 20 } },
+      { text: "Proses", confidence: 0.95, rect: { x: 175, y: 135, w: 50, h: 20 } },
+      { text: "Selesai", confidence: 0.95, rect: { x: 175, y: 230, w: 50, h: 20 } },
+    ];
+    const result = buildBoard(findInk(picture, texts.map((t) => t.rect)), texts);
+    expect(result.analysis?.category).toBe("flowchart");
+    expect(result.analysis?.points.map((p) => p.label)).toEqual(["Mulai", "Proses", "Selesai"]);
+    expect(result.analysis?.spoken).toContain("Mulai");
+  });
+
+  test("geometry board detects 3D solid projection cues and dimensional annotations", () => {
+    const ink = {
+      width: 400,
+      height: 300,
+      horizontal: [],
+      vertical: [],
+      strokes: [
+        { points: [{ x: 100, y: 120 }, { x: 140, y: 80 }], straight: true },
+        { points: [{ x: 220, y: 120 }, { x: 260, y: 80 }], straight: true },
+      ],
+      shapes: [
+        { name: "persegi", x: 100, y: 120, w: 120, h: 120, outline: [{ x: 100, y: 120 }, { x: 220, y: 120 }, { x: 220, y: 240 }, { x: 100, y: 240 }] },
+      ],
+    };
+    const texts: Text[] = [{ text: "6 cm", confidence: 0.95, rect: { x: 140, y: 250, w: 40, h: 20 } }];
+    const result = buildBoard(ink, texts);
+    expect(result.analysis?.category).toBe("geometry");
+    expect(result.analysis?.insights.some((line) => line.includes("6 cm"))).toBe(true);
+  });
+
+  test("pure formula board is classified as formula with STEM insights", () => {
+    const ink = { width: 400, height: 300, horizontal: [], vertical: [], strokes: [], shapes: [] };
+    const texts: Text[] = [{ text: "F = m * a", confidence: 0.95, rect: { x: 120, y: 120, w: 120, h: 28 } }];
+    const result = buildBoard(ink, texts);
+    expect(result.kind).toBe("formula");
+    expect(result.analysis?.category).toBe("formula");
+    expect(result.analysis?.spoken).toContain("F = m * a");
+  });
+});
