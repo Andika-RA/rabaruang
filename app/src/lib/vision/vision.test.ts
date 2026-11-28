@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
-import type { Point } from "../board";
+import { boardCoordinate, type Point } from "../board";
 import { findInk, type Gray } from "./ink";
 import { buildBoard, fixScales, looksLikeText, splitNumbers, SURE, trend, unreadMarks, withCloserLook, type Text } from "./scene";
 
@@ -61,6 +61,26 @@ describe("findInk", () => {
       const nearest = Math.min(...parabola.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
       expect(nearest).toBeLessThan(6);
     }
+  });
+
+  test("a parabola cut at its peak by an erased X marker rejoins into one continuous curve", () => {
+    const peakMarker = { x: 188, y: 50, w: 20, h: 20 };
+    const ink = findInk(graph, [peakMarker]);
+    expect(ink.strokes.filter((s) => !s.straight)).toHaveLength(1);
+  });
+
+  test("cross (X) markers drawn directly on a curve are detected as curve markers", () => {
+    const cross = (cx: number, cy: number, r = 9) => [
+      [{ x: cx - r, y: cy - r }, { x: cx + r, y: cy + r }],
+      [{ x: cx - r, y: cy + r }, { x: cx + r, y: cy - r }],
+    ];
+    const marked = board((stroke) => {
+      drawGraph(stroke);
+      for (const seg of [...cross(120, 138), ...cross(198, 60), ...cross(276, 138)]) stroke(seg);
+    });
+    const ink = findInk(marked, []);
+    expect(ink.strokes.filter((s) => !s.straight)).toHaveLength(1);
+    expect(ink.markers?.length ?? 0).toBeGreaterThanOrEqual(2);
   });
 
   test("a closed rectangle is a box, not a stroke", () => {
@@ -209,6 +229,33 @@ describe("buildBoard", () => {
     expect(result.marks.find((m) => m.label === "B")).toMatchObject({ kind: "point", spoken: "Titik B" });
   });
 
+  test("a calibrated graph reports peak coordinates and plotted X-marker coordinates in its summary", () => {
+    const calibratedTexts: Text[] = [
+      at("1", 110, 272),
+      at("2", 180, 272),
+      at("3", 250, 272),
+      at("4", 320, 272),
+      at("0.1", 10, 215),
+      at("0.2", 10, 175),
+      at("0.5", 10, 55),
+      { text: "X", confidence: 0.85, rect: { x: 192, y: 54, w: 12, h: 12 } },
+    ];
+    const board = buildBoard(findInk(graph, calibratedTexts.map((t) => t.rect)), calibratedTexts);
+    expect(board.calibration?.x).toBeDefined();
+    expect(board.calibration?.y).toBeDefined();
+    const peakPoint = board.marks.find((m) => m.kind === "point");
+    expect(peakPoint?.label).toBe("P1");
+    expect(peakPoint?.spoken).toContain("puncak kurva");
+    expect(peakPoint?.spoken).toContain("x =");
+    expect(peakPoint?.spoken).toContain("y =");
+    expect(board.summary).toContain("puncak di sekitar");
+    expect(board.summary).toContain("titik pada kurva");
+    const coord = boardCoordinate(board.calibration, peakPoint!.x, peakPoint!.y);
+    expect(coord?.x).toBeGreaterThan(1.8);
+    expect(coord?.x).toBeLessThan(2.6);
+    expect(coord?.y).toBeGreaterThan(0.4);
+  });
+
   test("an unsure reading is never spoken as fact", () => {
     const unsure = result.marks.find((m) => m.label === "h4rg?");
     expect(unsure?.spoken).toBe("Tulisan tidak terbaca");
@@ -281,6 +328,10 @@ describe("fixScales", () => {
     expect(read([onX("1", 1), onX("a", 2), onX("3", 3), onX("x", 4)])).toEqual(["1", "2", "3", "x"]);
     // The order proves it, however unsure the reader was of the letter.
     expect(fixScales(axes, [onX("1", 1), { ...onX("C", 2), confidence: 0.3 }, onX("3", 3)], paper)[1]!.confidence).toBeGreaterThanOrEqual(SURE);
+  });
+
+  test("a low-confidence garble between numbers and an OCR-confused end digit (9 for 4) are repaired", () => {
+    expect(read([onX("1", 1), { ...onX("?", 2), confidence: 0.35 }, onX("3", 3), onX("9", 4)])).toEqual(["1", "2", "3", "4"]);
   });
 
   test("a round letter by the origin of two scales through zero is 0", () => {

@@ -5,7 +5,7 @@ import { AccessibilityInfo, PixelRatio, ScrollView, StyleSheet, Text, useWindowD
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RabaTouchView } from "../../modules/raba-touch";
-import { BOARD_WORDS, findPhrase, fixCaption, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardElement, type Point } from "../lib/board";
+import { BOARD_WORDS, findPhrase, fitProject, fixCaption, formatCoordinate, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardCalibration, type BoardElement, type FittedView, type Point } from "../lib/board";
 import { checkOffline, startCaptions, stopCaptions, type Offline } from "../lib/captions";
 import { captionLog, EMPTY_LOG, type CaptionLine } from "../lib/captions-log";
 import { getPrefs, usePrefs } from "../lib/use-prefs";
@@ -63,7 +63,10 @@ export function BoardView(props: {
   // the other parts leave, so every control stays on screen.
   const aspect = reading.photo ? reading.photo.height / reading.photo.width : 0.75;
   const size = area ? (area.width * aspect <= area.height ? { width: area.width, height: area.width * aspect } : { width: area.height / aspect, height: area.height }) : null;
-  const view = useMemo(() => (size ? project(reading.board, size.width, size.height) : null), [reading, size?.width, size?.height]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Raba auto-fits the drawn graph to fill the vector canvas cleanly; Sorot
+  // uses exact photo-aligned projection so the teal ring matches the photo.
+  const rabaView = useMemo<FittedView | null>(() => (size ? fitProject(reading.board, size.width, size.height) : null), [reading, size?.width, size?.height]); // eslint-disable-line react-hooks/exhaustive-deps
+  const photoView = useMemo(() => (size ? project(reading.board, size.width, size.height) : null), [reading, size?.width, size?.height]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(
     () => () => {
@@ -95,6 +98,12 @@ export function BoardView(props: {
   const unsure = board.marks.filter((m) => m.uncertain).length;
   const named = board.marks.filter((m) => m.kind === "point").length;
 
+  const liveCoordinate = useMemo(() => {
+    if (!finger || !rabaView || !board.calibration) return "";
+    const bp = rabaView.toBoard(finger.x, finger.y);
+    return formatCoordinate(board.calibration, bp.x, bp.y, true);
+  }, [finger, rabaView, board.calibration]);
+
   const summary = () => {
     const text = board.found ? board.summary : board.hint;
     if (screenReader) AccessibilityInfo.announceForAccessibility(text);
@@ -111,14 +120,15 @@ export function BoardView(props: {
       />
       {notice}
       <View style={styles().area} onLayout={(e) => setArea({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
-        {view && size ? (
+        {rabaView && photoView && size ? (
           mode === "raba" ? (
             <View style={[styles().canvas, size]}>
               {/* The drawing stays put while the finger moves; only the point is redrawn. */}
-              <RabaCanvas board={reading.board} view={view} width={size.width} height={size.height} />
+              <RabaCanvas board={reading.board} view={rabaView} width={size.width} height={size.height} />
               <FingerPoint finger={finger} width={size.width} height={size.height} />
               <RabaLayer
-                view={view}
+                view={rabaView}
+                calibration={board.calibration}
                 width={size.width}
                 height={size.height}
                 screenReader={!!screenReader}
@@ -137,10 +147,10 @@ export function BoardView(props: {
               />
             </View>
           ) : reading.photo ? (
-            <BoardPhoto uri={reading.photo.uri} view={view} width={size.width} height={size.height} ring={shown} />
+            <BoardPhoto uri={reading.photo.uri} view={photoView} width={size.width} height={size.height} ring={shown} />
           ) : (
             <View style={[styles().canvas, size]} importantForAccessibility="no-hide-descendants">
-              <RabaCanvas board={reading.board} view={view} width={size.width} height={size.height} ring={shown} />
+              <RabaCanvas board={reading.board} view={rabaView} width={size.width} height={size.height} ring={shown} />
             </View>
           )
         ) : null}
@@ -158,7 +168,7 @@ export function BoardView(props: {
         </Animated.View>
       ) : mode === "raba" ? (
         <Animated.View key="readout" entering={appear} style={styles().bottom}>
-          <Readout element={shown} kicker={focused && screenReader ? "Fokus TalkBack" : "Di bawah jari"} />
+          <Readout element={shown} kicker={focused && screenReader ? "Fokus TalkBack" : "Di bawah jari"} coordinate={liveCoordinate} />
           <Button type="primary" label="Ringkasan" icon="summary" onPress={summary} />
         </Animated.View>
       ) : (
@@ -169,8 +179,16 @@ export function BoardView(props: {
 }
 
 // What is under the finger, as the app says it.
-function Readout({ element, kicker }: { element: BoardElement | null; kicker: string }) {
-  if (!element) return <ReadoutCard kicker="Di bawah jari" value="Sentuh dan geser jari di gambar." />;
+function Readout({ element, kicker, coordinate }: { element: BoardElement | null; kicker: string; coordinate?: string }) {
+  if (!element) {
+    return (
+      <ReadoutCard
+        kicker="Di bawah jari"
+        value={coordinate || "Sentuh dan geser jari di gambar."}
+        detail={coordinate ? "Area kosong di grafik" : undefined}
+      />
+    );
+  }
   if (!isLine(element) && element.uncertain) {
     return <ReadoutCard tone="warn" icon="warning" kicker="Kurang yakin" value="Tulisan tidak terbaca" detail="Tulisan di bagian ini tidak terbaca dengan yakin." />;
   }
@@ -183,10 +201,12 @@ function Readout({ element, kicker }: { element: BoardElement | null; kicker: st
         line && element.role !== "axis" ? (
           <View style={styles().cues}>
             <Icon name="tone" size={16} color={t.text3} />
-            <Text style={[type.small, { color: t.text2 }]}>Nada mengikuti tinggi</Text>
+            <Text style={[type.small, { color: t.text2 }]}>{coordinate ? `${coordinate} · Nada mengikuti tinggi` : "Nada mengikuti tinggi"}</Text>
             <Icon name="vibrate" size={16} color={t.text3} />
             <Text style={[type.small, { color: t.text2 }]}>Getar</Text>
           </View>
+        ) : coordinate && line ? (
+          coordinate
         ) : undefined
       }
     />
@@ -199,7 +219,8 @@ function Readout({ element, kicker }: { element: BoardElement | null; kicker: st
 // focus can reach every part by touch or by swipe. The tutorial reuses it as
 // its practice box.
 export function RabaLayer(props: {
-  view: NonNullable<ReturnType<typeof project>>;
+  view: NonNullable<ReturnType<typeof project>> & { toBoard?: (px: number, py: number) => Point };
+  calibration?: BoardCalibration;
   width: number;
   height: number;
   screenReader: boolean;
@@ -209,7 +230,7 @@ export function RabaLayer(props: {
   onTouching?: (touching: boolean) => void;
   hostLabel?: string;
 }) {
-  const { view, width, height, screenReader, onActive, onFocused, onFinger, onTouching, hostLabel = "Papan. Geser jari untuk menjelajah." } = props;
+  const { view, calibration, width, height, screenReader, onActive, onFocused, onFinger, onTouching, hostLabel = "Papan. Geser jari untuk menjelajah." } = props;
   const current = useRef<BoardElement | null>(null);
   const lineTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(lineTimer.current), []);
@@ -232,8 +253,13 @@ export function RabaLayer(props: {
     if (element && !isLine(element) && prefs.vibrate) buzz(true);
     // With TalkBack on, TalkBack speaks the labels; the app stays quiet.
     if (!element || screenReader) return;
-    if (isLine(element)) lineTimer.current = setTimeout(() => say(element.label), 450);
-    else say(element.spoken);
+    if (isLine(element)) {
+      const bp = view.toBoard ? view.toBoard(x, y) : { x: (x / (width || 1)) * 1000, y: (y / (height || 1)) * 1000 };
+      const coord = calibration && element.role === "curve" ? formatCoordinate(calibration, bp.x, bp.y) : "";
+      lineTimer.current = setTimeout(() => say(coord ? `${element.label}, di ${coord}` : element.label), 450);
+    } else {
+      say(element.spoken);
+    }
   }
 
   function leave() {
@@ -411,13 +437,13 @@ function Caption({ line, old, size }: { line: CaptionLine; old: boolean; size: {
 
 const styles = themed(() =>
   StyleSheet.create({
-  page: { flex: 1, backgroundColor: t.bg },
-  area: { flex: 1, alignItems: "center", justifyContent: "flex-start", marginHorizontal: 16 },
-  canvas: { borderRadius: 16, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
-  bottom: { gap: 12, paddingHorizontal: 16, paddingTop: 12 },
-  row: { flexDirection: "row", gap: 10 },
-  cues: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
-  captions: { borderRadius: 16, backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
+    page: { flex: 1, backgroundColor: t.bg },
+    area: { flex: 1, alignItems: "center", justifyContent: "flex-start", marginHorizontal: 16 },
+    canvas: { borderRadius: 16, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
+    bottom: { gap: 12, paddingHorizontal: 16, paddingTop: 12 },
+    row: { flexDirection: "row", gap: 10 },
+    cues: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6, flexWrap: "wrap" },
+    captions: { borderRadius: 16, backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
     captionsInner: { flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 18, paddingVertical: 14, gap: 2 },
     pillWrap: { position: "absolute", alignSelf: "center", bottom: 10 },
     pill: { minHeight: 40, paddingHorizontal: 16, borderRadius: 999, backgroundColor: t.primary, justifyContent: "center" },
