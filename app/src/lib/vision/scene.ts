@@ -1,7 +1,8 @@
 // Turns found ink and read text into a Board with fixed rules, no AI.
 // Output coordinates are 0-1000 of the image, like the web prototype.
 
-import { boardCoordinate, formatCoordinate, type AxisScale, type Board, type BoardCalibration, type BoardLabel, type BoardLine, type BoardMark, type Point } from "../board";
+import { boardCoordinate, formatCoordinate, formatNumberId, type AxisScale, type AxisTick, type Board, type BoardAnalysis, type BoardCalibration, type BoardLabel, type BoardLine, type BoardMark, type Point } from "../board";
+import { analyzeGraph, pointPhase, smoothPolyline, type PlottedInput } from "./interpret";
 import { components, inkMask, type Gray, type Ink, type Rect, type Segment } from "./ink";
 
 export type Text = { text: string; confidence: number; rect: Rect };
@@ -454,7 +455,47 @@ function fitAxisScale(
   }, 0);
   const decimals = Math.min(3, Math.max(1, maxFrac + (maxFrac > 0 ? 1 : 0)));
 
-  return { ax: a.x, ay: a.y, ux, uy, slope, intercept, decimals };
+  // Build monotonic tick anchors along the axis so piecewise-linear interpolation
+  // stays exact at every tick, even on hand-drawn non-uniform scales (e.g. 0.1, 0.2, 0.5).
+  const rawTicks = samples
+    .map((s) => ({
+      pos: s.p,
+      value: s.v,
+      label: formatNumberId(s.v, maxFrac),
+      point: { x: Math.round(a.x + ux * s.p), y: Math.round(a.y + uy * s.p) },
+    }))
+    .sort((p, q) => p.pos - q.pos);
+
+  // Deduplicate very close projections and keep only strictly monotonic ticks
+  // aligned with the dominant slope direction.
+  const dir = Math.sign(slope);
+  const ticks: AxisTick[] = [];
+  for (const tk of rawTicks) {
+    const prev = ticks.at(-1);
+    if (!prev) {
+      ticks.push(tk);
+      continue;
+    }
+    if (tk.pos - prev.pos < 8) continue;
+    if (Math.sign(tk.value - prev.value) === dir) ticks.push(tk);
+  }
+
+  // If origin -> 0 wasn't already in samples and sits strictly before/after all
+  // ticks in the same monotonic direction, add it as an anchor so values between
+  // the origin and the first tick interpolate cleanly.
+  if (origin && ticks.length >= 2 && !ticks.some((tk) => Math.abs(tk.value) < 1e-6)) {
+    const oPos = proj(np(origin));
+    const oPoint = { x: Math.round(a.x + ux * oPos), y: Math.round(a.y + uy * oPos) };
+    const first = ticks[0]!;
+    const last = ticks[ticks.length - 1]!;
+    if (oPos < first.pos - 8 && Math.sign(first.value - 0) === dir) {
+      ticks.unshift({ pos: oPos, value: 0, label: "0", point: oPoint });
+    } else if (oPos > last.pos + 8 && Math.sign(0 - last.value) === dir) {
+      ticks.push({ pos: oPos, value: 0, label: "0", point: oPoint });
+    }
+  }
+
+  return { ax: a.x, ay: a.y, ux, uy, slope, intercept, decimals, ...(ticks.length >= 2 ? { ticks } : {}) };
 }
 
 // Where two lines meet, or the first line's start if they run side by side.
@@ -642,13 +683,17 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
     numbers.forEach((t) => onScale.add(t));
     const values = spokenScale(numbers);
     if (values.length) scales.push(`Skala sumbu ${name}: ${values.join(", ")}.`);
-    return { text: values.length > 1 ? `, skala ${values[0]} sampai ${values.at(-1)}` : "", numbers };
+    return { text: values.length > 1 ? `, skala ${values[0]} sampai ${values.at(-1)}` : "", numbers, values };
   };
 
   let calibration: BoardCalibration | undefined;
+  let xScaleValues: string[] = [];
+  let yScaleValues: string[] = [];
   if (axes) {
     const xScaleInfo = scaleOn(axes.x, "mendatar");
     const yScaleInfo = scaleOn(axes.y, "tegak");
+    xScaleValues = xScaleInfo.values;
+    yScaleValues = yScaleInfo.values;
     // An axis is usually named at its far end: right of the x axis, top of the y axis.
     const xEnd = axes.x.a.x > axes.x.b.x ? axes.x.a : axes.x.b;
     const yEnd = axes.y.a.y < axes.y.b.y ? axes.y.a : axes.y.b;
@@ -740,17 +785,18 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
   });
 
   const curves = strokes.filter((s) => !s.straight);
-  // Pre-compute curve extrema (peak/valley) in ink and 0-1000 space for interpretation.
-  const curveInsights: { trendText: string; peak?: Point; valley?: Point }[] = [];
+  // Smooth raw skeleton polylines and pre-compute extrema for interpretation.
+  const curveInsights: { points: Point[]; trendText: string; peak?: Point; valley?: Point }[] = [];
   const interpretations: string[] = [];
   curves.forEach((s, i) => {
+    const smooth = smoothPolyline(s.points, 2);
     const name = curves.length > 1 ? `Kurva ${count(i + 1)}` : "Kurva";
-    const trendText = trend(s.points, h * 0.04);
-    const highest = s.points.reduce((best, p) => (p.y < best.y ? p : best), s.points[0]!);
-    const lowest = s.points.reduce((best, p) => (p.y > best.y ? p : best), s.points[0]!);
+    const trendText = trend(smooth, h * 0.04);
+    const highest = smooth.reduce((best, p) => (p.y < best.y ? p : best), smooth[0]!);
+    const lowest = smooth.reduce((best, p) => (p.y > best.y ? p : best), smooth[0]!);
     const peak = trendText.includes("naik lalu turun") ? highest : undefined;
     const valley = trendText.includes("turun lalu naik") ? lowest : undefined;
-    curveInsights.push({ trendText, peak, valley });
+    curveInsights.push({ points: smooth, trendText, peak, valley });
 
     const bothCalibrated = !!(calibration?.x && calibration?.y);
     let extra = "";
@@ -781,7 +827,7 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
       id: `k${i + 1}`,
       label: `${name}, ${trendText}${extra}`,
       role: "curve",
-      points: s.points.map(np),
+      points: smooth.map(np),
       keywords: ["kurva", "garis lengkung", "grafik", ...(curves.length > 1 ? [name.toLowerCase()] : [])],
     });
   });
@@ -818,7 +864,9 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
   const peakPoints = curveInsights.flatMap((c) => (c.peak ? [c.peak] : []));
   const valleyPoints = curveInsights.flatMap((c) => (c.valley ? [c.valley] : []));
   const said: string[] = [];
-  const plottedPoints: { label: string; spokenName: string; at: Point; norm: Point; coordText: string; isPeak: boolean }[] = [];
+  const primaryCurve = curveInsights[0];
+  const primaryWalk = primaryCurve ? (primaryCurve.points[0]!.x <= primaryCurve.points.at(-1)!.x ? primaryCurve.points : [...primaryCurve.points].reverse()) : [];
+  const plottedPoints: PlottedInput[] = [];
   const pointPlaces: Point[] = [];
   let autoPointIndex = 0;
 
@@ -856,10 +904,11 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
         const spokenBase = crossOnCurve ? `Titik ${autoPointIndex}` : `Titik ${text}`;
         const coord = boardCoordinate(calibration, norm.x, norm.y);
         const coordText = formatCoordinate(calibration, norm.x, norm.y);
-        const roleNote = (calibration || crossOnCurve) ? (isPeak ? ", puncak kurva" : isValley ? ", titik terendah" : "") : "";
+        const phase = pointPhase(snapped, primaryWalk, isPeak, isValley, primaryCurve?.peak, primaryCurve?.valley);
+        const roleNote = calibration || crossOnCurve ? (phase.spokenPhrase ? `, ${phase.spokenPhrase}` : "") : "";
         const spoken = `${spokenBase}${roleNote}${coordText ? `, di ${coordText}` : ""}`;
         const markRect = crossOnCurve ? { x: norm.x, y: norm.y, w: Math.max(40, nx(t.rect.w)), h: Math.max(40, ny(t.rect.h)) } : { ...box(t.rect), x: norm.x, y: norm.y };
-        plottedPoints.push({ label: displayLabel, spokenName: spokenBase, at: snapped, norm, coordText, isPeak });
+        plottedPoints.push({ id: `t${i + 1}`, label: displayLabel, spokenName: spokenBase, at: snapped, norm, coordText, isPeak, isValley });
         marks.push({
           id: `t${i + 1}`,
           label: displayLabel,
@@ -903,9 +952,10 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
     const spokenBase = `Titik ${num}`;
     const coord = boardCoordinate(calibration, norm.x, norm.y);
     const coordText = formatCoordinate(calibration, norm.x, norm.y);
-    const roleNote = isPeak ? ", puncak kurva" : isValley ? ", titik terendah" : "";
+    const phase = pointPhase(snapped, primaryWalk, isPeak, isValley, primaryCurve?.peak, primaryCurve?.valley);
+    const roleNote = phase.spokenPhrase ? `, ${phase.spokenPhrase}` : "";
     const spoken = `${spokenBase}${roleNote}${coordText ? `, di ${coordText}` : ""}`;
-    plottedPoints.push({ label: displayLabel, spokenName: spokenBase, at: snapped, norm, coordText, isPeak });
+    plottedPoints.push({ id: `p${idx + 1}`, label: displayLabel, spokenName: spokenBase, at: snapped, norm, coordText, isPeak, isValley });
     marks.push({
       id: `p${idx + 1}`,
       label: displayLabel,
@@ -948,18 +998,29 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
   const title = kind === "graph" ? "Grafik" : kind === "flowchart" ? (shapeNames.every((n) => n.startsWith("persegi")) ? "Diagram dengan kotak" : "Diagram dengan bentuk") : "Gambar di papan";
   const found = lines.length + marks.length > 0;
 
+  const analysis: BoardAnalysis | undefined =
+    kind === "graph" && curveInsights.length
+      ? analyzeGraph({ curves: curveInsights, calibration, plottedPoints, xScaleValues, yScaleValues, np })
+      : undefined;
+
+  const interpretationText =
+    analysis && calibration?.x && calibration?.y
+      ? analysis.spoken
+      : interpretations.join(" ");
+
   return {
     found,
     hint: found ? "" : "Tidak ada gambar yang terbaca. Dekatkan atau luruskan ponsel ke papan.",
     kind,
     title,
     summary: found
-      ? `${title}. ${parts.length ? `Ada ${parts.join(", ")}.` : ""} ${interpretations.join(" ")} ${scales.join(" ")} ${readable.length ? `Tulisan terbaca: ${readable.slice(0, 8).join(", ")}.` : scales.length ? "" : "Tidak ada tulisan yang terbaca."}`.replace(/\s+/g, " ").trim()
+      ? `${title}. ${parts.length ? `Ada ${parts.join(", ")}.` : ""} ${interpretationText} ${scales.join(" ")} ${readable.length ? `Tulisan terbaca: ${readable.slice(0, 8).join(", ")}.` : scales.length ? "" : "Tidak ada tulisan yang terbaca."}`.replace(/\s+/g, " ").trim()
       : "",
     uncertain: unsure ? `Ada ${count(unsure)} tulisan yang tidak terbaca dengan yakin.` : "",
     lines,
     marks,
     labels,
     ...(calibration ? { calibration } : {}),
+    ...(analysis ? { analysis } : {}),
   };
 }
