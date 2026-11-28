@@ -111,7 +111,9 @@ export function Icon({ name, size = 22, color = t.text1 }: { name: IconName; siz
 // The logo, rebuilt from the measured artwork. On a dark surface the tile is
 // lifted to #1E293B so it does not vanish into the navy background.
 export function Logo({ size = 38, on = "dark" }: { size?: number; on?: "dark" | "light" }) {
-  const curve = "M-2 69 C20 62 38 24.3 58.6 24.3 C77 24.3 88 46 102 57.5";
+  // Traced from the original logo; scripts/make-icons.py draws the same path
+  // for the launcher icon and splash.
+  const curve = "M-2 68.6 C20 67.4 35.5 24.1 59.1 24.1 C77.3 24.1 91 55.3 102 57.4";
   return (
     <Svg width={size} height={size} viewBox="0 0 100 100" accessible={false} importantForAccessibility="no">
       <Defs>
@@ -122,9 +124,9 @@ export function Logo({ size = 38, on = "dark" }: { size?: number; on?: "dark" | 
       <G clipPath="url(#tile)">
         <Rect width={100} height={100} fill={on === "dark" ? "#1E293B" : "#0F172A"} />
         <Path d={`${curve} V102 H-2Z`} fill="#2563EB" />
-        <Path d={curve} stroke="#FFFFFF" strokeWidth={8.5} fill="none" />
+        <Path d={curve} stroke="#FFFFFF" strokeWidth={10} strokeLinecap="round" fill="none" />
       </G>
-      <Circle cx={58.6} cy={24.3} r={6.4} fill="#14B8A6" stroke="#FFFFFF" strokeWidth={3.4} />
+      <Circle cx={59.1} cy={24.1} r={7.2} fill="#14B8A6" stroke="#FFFFFF" strokeWidth={3} />
     </Svg>
   );
 }
