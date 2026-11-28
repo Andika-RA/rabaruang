@@ -783,9 +783,26 @@ function centreLine(c: Component, w: number, binSize: number): Stroke {
 
 // Finds cross ("X") markers drawn directly on a curve: places where ink sticks
 // out clearly on both sides of the traced centre line within a compact span.
-function findCurveMarkers(c: Component, stroke: Stroke, w: number, diagonal: number): Point[] {
-  const pts = stroke.points;
-  if (stroke.straight || pts.length < 4) return [];
+function smoothPts(points: Point[], iterations = 2): Point[] {
+  if (points.length < 4) return points;
+  let pts = points;
+  for (let iter = 0; iter < iterations; iter++) {
+    const next: Point[] = [pts[0]!];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      if (i > 0) next.push({ x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y });
+      if (i < pts.length - 2) next.push({ x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y });
+    }
+    next.push(pts[pts.length - 1]!);
+    pts = next;
+  }
+  return pts;
+}
+
+function findCurveMarkers(pixels: number[], stroke: Stroke, w: number, diagonal: number): Point[] {
+  if (stroke.straight || stroke.points.length < 4 || pixels.length < 20) return [];
+  const pts = smoothPts(stroke.points, 2);
   const cumLen = [0];
   for (let i = 1; i < pts.length; i++) {
     cumLen.push(cumLen[i - 1]! + Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y));
@@ -795,7 +812,7 @@ function findCurveMarkers(c: Component, stroke: Stroke, w: number, diagonal: num
 
   const samples: { along: number; signed: number }[] = [];
   const absDists: number[] = [];
-  for (const i of c.pixels) {
+  for (const i of pixels) {
     const px = i % w;
     const py = (i - px) / w;
     let bestD = Infinity;
@@ -824,9 +841,11 @@ function findCurveMarkers(c: Component, stroke: Stroke, w: number, diagonal: num
     absDists.push(bestD);
   }
   absDists.sort((a, b) => a - b);
-  const baseHalf = absDists[Math.floor(absDists.length * 0.75)] ?? 2;
-  const armThresh = Math.max(4.5, baseHalf * 2.3);
-  const tipThresh = Math.max(5.5, baseHalf * 2.6);
+  // Use the median (50th pct) half-width so dense X-marker pixels cannot inflate
+  // the baseline and hide markers right at curved peaks.
+  const baseHalf = Math.min(3.5, Math.max(1.2, absDists[absDists.length >> 1] ?? 1.5));
+  const armThresh = Math.max(3.5, baseHalf * 2.0);
+  const tipThresh = Math.max(5.0, baseHalf * 2.5);
   const arms = samples.filter((s) => Math.abs(s.signed) >= armThresh).sort((a, b) => a.along - b.along);
   if (!arms.length) return [];
 
@@ -895,7 +914,9 @@ function toStroke(points: Point[]): Stroke {
 // - the curve turned smoothly over a peak/valley cut by an erased text/marker
 //   box (like an "X" written on a parabola's peak) or a brief pen lift.
 // Strokes that merely end near each other stay apart.
-function joinPieces(strokes: Stroke[], lines: Segment[], gap: number, near: number, erasedRects: Rect[] = []): Stroke[] {
+type TracedStroke = Stroke & { pixels?: number[] };
+
+function joinPieces(strokes: TracedStroke[], lines: Segment[], gap: number, near: number, erasedRects: Rect[] = []): TracedStroke[] {
   const onLine = (p: Point, q: Point) =>
     lines.some((l) => {
       const along = heading(l.a, l.b);
@@ -938,7 +959,11 @@ function joinPieces(strokes: Stroke[], lines: Segment[], gap: number, near: numb
       }
     }
     if (!best) break;
-    out[best.i] = toStroke(best.points);
+    const mergedPixels =
+      out[best.i]!.pixels || out[best.j]!.pixels
+        ? [...(out[best.i]!.pixels ?? []), ...(out[best.j]!.pixels ?? [])]
+        : undefined;
+    out[best.i] = { ...toStroke(best.points), ...(mergedPixels ? { pixels: mergedPixels } : {}) };
     out.splice(best.j, 1);
   }
   return out;
@@ -1034,8 +1059,7 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
   const rest = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) rest[i] = mask.data[i]! & (around[i]! ^ 1);
 
-  const strokes: Stroke[] = [];
-  const markers: Point[] = [];
+  const strokes: TracedStroke[] = [];
   for (const c of components({ data: rest, width: w, height: h })) {
     const size = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
     if (size < diagonal * 0.06 || c.pixels.length < 20) continue;
@@ -1048,10 +1072,17 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
     const relative = contrastOf(c) / strongest;
     if (relative < 0.35 || (thickness < 2 && relative < 0.6)) continue;
     const stroke = centreLine(c, w, diagonal * 0.02);
-    strokes.push(stroke);
-    markers.push(...findCurveMarkers(c, stroke, w, diagonal));
+    strokes.push({ ...stroke, pixels: c.pixels });
   }
   const joined = joinPieces(strokes, [...horizontal.segments, ...vertical.segments], diagonal * 0.1, diagonal * 0.03, textRects);
+  // Detect X markers AFTER joining curve pieces so a peak split by a pen lift
+  // still gets a unified, smooth centerline and median thickness baseline.
+  const markers: Point[] = [];
+  for (const s of joined) {
+    if (!s.straight && s.pixels?.length) {
+      markers.push(...findCurveMarkers(s.pixels, s, w, diagonal));
+    }
+  }
   // A curve that closes on itself once rejoined is a shape the axes cut
   // through: a circle centred on the origin.
   const open = joined.filter((s) => {
@@ -1073,5 +1104,6 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
     shapes.push({ x: x0, y: y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0, name, outline: round ? s.points : points });
     return false;
   });
-  return { width: w, height: h, horizontal: horizontal.segments, vertical: vertical.segments, strokes: open, shapes, markers };
+  const cleanOpen: Stroke[] = open.map(({ points, straight }) => ({ points, straight }));
+  return { width: w, height: h, horizontal: horizontal.segments, vertical: vertical.segments, strokes: cleanOpen, shapes, markers };
 }
