@@ -115,7 +115,7 @@ export function BoardView(props: {
           mode === "raba" ? (
             <View style={[styles().canvas, size]}>
               {/* The drawing stays put while the finger moves; only the point is redrawn. */}
-              <RabaCanvas view={view} width={size.width} height={size.height} />
+              <RabaCanvas board={reading.board} view={view} width={size.width} height={size.height} />
               <FingerPoint finger={finger} width={size.width} height={size.height} />
               <RabaLayer
                 view={view}
@@ -140,7 +140,7 @@ export function BoardView(props: {
             <BoardPhoto uri={reading.photo.uri} view={view} width={size.width} height={size.height} ring={shown} />
           ) : (
             <View style={[styles().canvas, size]} importantForAccessibility="no-hide-descendants">
-              <RabaCanvas view={view} width={size.width} height={size.height} ring={shown} />
+              <RabaCanvas board={reading.board} view={view} width={size.width} height={size.height} ring={shown} />
             </View>
           )
         ) : null}
@@ -361,18 +361,19 @@ function SorotPanel(props: { reading: Reading; onActive: (element: BoardElement 
             {!log.lines.length && !log.interim ? <Text style={[type.lead, { color: t.text3 }]}>{listening ? "Mendengarkan…" : "Takarir muncul di sini."}</Text> : null}
           </ScrollView>
           {!log.pinned ? (
-            <Press
-              entering={rise}
-              exiting={sink}
-              accessibilityRole="button"
-              onPress={() => {
-                dispatch({ type: "back-to-live" });
-                scroller.current?.scrollToEnd({ animated: true });
-              }}
-              style={s.pill}
-            >
-              <Text style={[type.label, { color: t.onPrimary, fontSize: 14 }]}>{log.unseen ? `Kembali ke live · ${log.unseen} baris baru` : "Kembali ke live"}</Text>
-            </Press>
+            // The slide lives on a wrapper so it never fights the press scale.
+            <Animated.View entering={rise} exiting={sink} style={s.pillWrap}>
+              <Press
+                accessibilityRole="button"
+                onPress={() => {
+                  dispatch({ type: "back-to-live" });
+                  scroller.current?.scrollToEnd({ animated: true });
+                }}
+                style={s.pill}
+              >
+                <Text style={[type.label, { color: t.onPrimary, fontSize: 14 }]}>{log.unseen ? `Kembali ke live · ${log.unseen} baris baru` : "Kembali ke live"}</Text>
+              </Press>
+            </Animated.View>
           ) : null}
         </View>
       )}
@@ -415,6 +416,7 @@ const styles = themed(() =>
   cues: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
   captions: { borderRadius: 16, backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
     captionsInner: { flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 18, paddingVertical: 14, gap: 2 },
-    pill: { position: "absolute", alignSelf: "center", bottom: 10, minHeight: 40, paddingHorizontal: 16, borderRadius: 999, backgroundColor: t.primary, justifyContent: "center" },
+    pillWrap: { position: "absolute", alignSelf: "center", bottom: 10 },
+    pill: { minHeight: 40, paddingHorizontal: 16, borderRadius: 999, backgroundColor: t.primary, justifyContent: "center" },
   }),
 );

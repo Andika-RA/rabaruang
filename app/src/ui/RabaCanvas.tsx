@@ -9,7 +9,7 @@ import { memo, useEffect, type ComponentProps } from "react";
 import { View } from "react-native";
 import Animated, { interpolate, useAnimatedProps, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import Svg, { Circle, G, Line, Polygon, Polyline, Rect, Text as SvgText } from "react-native-svg";
-import type { BoardElement, Point, View as BoardView } from "../lib/board";
+import type { Board, BoardElement, Point, View as BoardView } from "../lib/board";
 import { easeOut, useLessMotion } from "./motion";
 import { font, t } from "./theme";
 
@@ -28,15 +28,16 @@ function DrawnLine({ points, drawn, ...rest }: { points: Point[]; drawn: SharedV
 }
 
 // Memoised: the drawing only changes with the board, not with the finger.
-export const RabaCanvas = memo(function RabaCanvas(props: { view: BoardView; width: number; height: number; finger?: Point | null; ring?: BoardElement | null }) {
-  const { view, width, height, finger, ring } = props;
+// board: drawing in follows a new board only, not a new size of the same one.
+export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: BoardView; width: number; height: number; finger?: Point | null; ring?: BoardElement | null }) {
+  const { board, view, width, height, finger, ring } = props;
   const less = useLessMotion();
   const drawn = useSharedValue(less ? 1 : 0);
   useEffect(() => {
     if (less) return drawn.set(1);
     drawn.set(0);
     drawn.set(withTiming(1, { duration: DRAW_MS, easing: easeOut }));
-  }, [view, less, drawn]);
+  }, [board, less, drawn]);
   const labels = useAnimatedProps(() => ({ opacity: interpolate(drawn.get(), [0.45, 1], [0, 1], "clamp") }));
   const step = Math.max(28, Math.round(width / 9));
   const cols = Math.ceil(width / step);

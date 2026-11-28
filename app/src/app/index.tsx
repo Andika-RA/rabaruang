@@ -13,13 +13,14 @@ import { setReading } from "../lib/store";
 import { getPrefs, setPrefs } from "../lib/use-prefs";
 import { Button, Card, IconButton, Press } from "../ui/components";
 import { Icon, Logo } from "../ui/icons";
-import { appear, EASE_OUT, easeInOut, enter, reflow, sink, useLessMotion } from "../ui/motion";
+import { appear, appearAt, EASE_OUT, easeInOut, enter, reflow, sink, useLessMotion } from "../ui/motion";
 import { font, t, type, themed } from "../ui/theme";
 
 let openedOnLaunch = false; // the remembered mode opens once per app start
 
 export default function Home() {
   const insets = useSafeAreaInsets();
+  const less = useLessMotion();
   const ocr = useOcr();
   const [offline, setOffline] = useState<Offline | null>(null);
   const [voice, setVoice] = useState<boolean | null>(null);
@@ -98,13 +99,13 @@ export default function Home() {
           <Press accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles().bannerHead}>
             <Icon name="download" color={t.warnText} />
             <Text style={[type.label, { color: t.text1, flex: 1 }]}>{`Siapkan offline · ${done} dari ${items.length}`}</Text>
-            <Animated.View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }], transitionProperty: "transform", transitionDuration: 200, transitionTimingFunction: EASE_OUT }}>
+            <Animated.View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }], transitionProperty: "transform", transitionDuration: less ? 0 : 200, transitionTimingFunction: EASE_OUT }}>
               <Icon name="chevron" color={t.text3} />
             </Animated.View>
           </Press>
           {open
             ? items.map((item, i) => (
-                <Animated.View key={item.title} entering={appear.delay(i * 40)} style={styles().setupRow}>
+                <Animated.View key={item.title} entering={appearAt(i * 40)} style={styles().setupRow}>
                   <Icon name={item.ok ? "ready" : "warning"} color={item.ok ? t.pointText : t.warnText} />
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={[type.label, { color: t.text1, fontSize: 15 }]}>{item.title}</Text>

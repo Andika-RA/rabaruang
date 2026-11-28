@@ -15,6 +15,7 @@ import { font, t, themed, type } from "../ui/theme";
 // opens with three short steps the first time.
 // Each step slides in from the right, the way the steps move forward.
 const NEXT = FadeInRight.duration(260).easing(easeOut);
+const NEXT_TEXT = FadeInRight.duration(260).delay(40).easing(easeOut);
 
 const STEPS = [
   { title: "Geser jari di atas gambar", body: "Jari di atas kurva terasa bergetar, dan label diucapkan saat jari berhenti." },
@@ -52,14 +53,14 @@ export default function Tutorial() {
       {/* Scrolls at large text sizes; the button below always stays on screen. */}
       <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 12 }}>
       <Animated.View key={`art${step}`} entering={NEXT} style={[s.art, { width, height }]} accessible={false} importantForAccessibility="no-hide-descendants">
-        {step === 1 ? <Pitch width={width} height={height} /> : <RabaCanvas view={view} width={width} height={height} finger={step === 0 ? { x: b.x, y: b.y } : null} ring={step === 2 ? b.source : null} />}
+        {step === 1 ? <Pitch width={width} height={height} /> : <RabaCanvas board={SAMPLE_GRAPH} view={view} width={width} height={height} finger={step === 0 ? { x: b.x, y: b.y } : null} ring={step === 2 ? b.source : null} />}
       </Animated.View>
       <View style={s.dots}>
         {STEPS.map((_, i) => (
           <Animated.View key={i} style={[s.dot, i === step && s.dotOn, { transitionProperty: ["width", "backgroundColor"], transitionDuration: less ? 0 : 250, transitionTimingFunction: EASE_IN_OUT }]} />
         ))}
       </View>
-      <Animated.View key={`text${step}`} entering={NEXT.delay(40)} style={{ gap: 12 }}>
+      <Animated.View key={`text${step}`} entering={NEXT_TEXT} style={{ gap: 12 }}>
         <Text style={[type.heading, { color: t.text1 }]} accessibilityRole="header">
           {STEPS[step]!.title}
         </Text>

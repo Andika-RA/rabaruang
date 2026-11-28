@@ -1,7 +1,7 @@
 // Core components, matching the Figma "Design system" page. Sizes follow the
 // research: 52 dp buttons, 44 dp icon buttons with a 48 dp hit area.
 
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { type CSSTransitionProperties } from "react-native-reanimated";
 import { Icon, type IconName } from "./icons";
@@ -12,8 +12,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 // Every pressable dips to 97% while held, in 120 ms, so a press feels physical
 // the moment the finger lands. Still when the system asks for less motion.
-type Layout = Pick<ComponentProps<typeof Animated.View>, "entering" | "exiting">;
-export function Press({ style, onPressIn, onPressOut, ...props }: Omit<PressableProps, "style"> & Layout & { style?: StyleProp<ViewStyle> }) {
+export function Press({ style, onPressIn, onPressOut, ...props }: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle> }) {
   const [down, setDown] = useState(false);
   const less = useLessMotion();
   return (
