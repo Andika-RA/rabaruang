@@ -1,7 +1,28 @@
 // A board is what the phone reads from a photo. Coordinates are 0-1000 of the image.
-// Ported from the web prototype (legacy/web-prototype/board.js) so both read the same shape.
+// Ported from the web prototype (rabaruang/board.js) so both read the same shape.
 
 export type Point = { x: number; y: number };
+
+// Linear mapping from 0-1000 board coordinates along an axis to its numeric scale.
+export type AxisScale = {
+  // Anchor point and unit direction along the axis in 0-1000 board coordinates.
+  ax: number;
+  ay: number;
+  ux: number;
+  uy: number;
+  // value = slope * projection + intercept, where projection = (x - ax) * ux + (y - ay) * uy.
+  slope: number;
+  intercept: number;
+  // Suggested decimal places when formatting values along this axis.
+  decimals: number;
+};
+
+export type BoardCalibration = {
+  x?: AxisScale;
+  y?: AxisScale;
+  xName?: string;
+  yName?: string;
+};
 
 export type BoardLine = {
   id: string;
@@ -18,6 +39,8 @@ export type BoardMark = {
   kind: "point" | "shape" | "text" | "formula";
   // For a shape: its name ("jajar genjang") and outline, 0-1000 like the rest.
   shape?: { name: string; outline: Point[] };
+  // Calibrated data coordinates when the graph has numeric axis scales.
+  coordinate?: { x?: number; y?: number };
   x: number;
   y: number;
   w: number;
@@ -41,6 +64,8 @@ export type Board = {
   lines: BoardLine[];
   marks: BoardMark[];
   labels: BoardLabel[];
+  // Present on graphs where at least one axis has a calibrated numeric scale.
+  calibration?: BoardCalibration;
 };
 
 export type BoardElement = BoardLine | BoardMark;
@@ -48,6 +73,47 @@ export type BoardElement = BoardLine | BoardMark;
 export const isLine = (element: BoardElement): element is BoardLine => "points" in element;
 
 export const spokenOf = (element: BoardElement) => (isLine(element) ? element.label : element.spoken);
+
+// Formats a numeric value for Indonesian speech and readout (comma decimal, no "-0").
+export function formatNumberId(value: number, decimals = 1): string {
+  const safe = Math.abs(value) < 1e-9 ? 0 : value;
+  const fixed = safe.toFixed(Math.max(0, Math.min(4, decimals)));
+  const trimmed = fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
+  return (trimmed === "-0" ? "0" : trimmed).replace(".", ",");
+}
+
+// Projects a 0-1000 board coordinate onto the calibrated axis values, if any.
+export function boardCoordinate(calibration: BoardCalibration | undefined, x: number, y: number): { x?: number; y?: number } | null {
+  if (!calibration || (!calibration.x && !calibration.y)) return null;
+  const evalAxis = (axis: AxisScale) => {
+    const proj = (x - axis.ax) * axis.ux + (y - axis.ay) * axis.uy;
+    const raw = axis.slope * proj + axis.intercept;
+    return Number.isFinite(raw) ? raw : undefined;
+  };
+  const cx = calibration.x ? evalAxis(calibration.x) : undefined;
+  const cy = calibration.y ? evalAxis(calibration.y) : undefined;
+  if (cx === undefined && cy === undefined) return null;
+  return { ...(cx !== undefined ? { x: cx } : {}), ...(cy !== undefined ? { y: cy } : {}) };
+}
+
+// Formats a calibrated board position as Indonesian text for speech or readout.
+// compact: "x ≈ 2,1 · y ≈ 0,48"; full: "x = 2,1, y = 0,48".
+export function formatCoordinate(calibration: BoardCalibration | undefined, x: number, y: number, compact = false): string {
+  const coord = boardCoordinate(calibration, x, y);
+  if (!coord) return "";
+  const parts: string[] = [];
+  if (coord.x !== undefined && calibration?.x) {
+    const label = calibration.xName || "x";
+    const val = formatNumberId(coord.x, calibration.x.decimals);
+    parts.push(compact ? `${label} ≈ ${val}` : `${label} = ${val}`);
+  }
+  if (coord.y !== undefined && calibration?.y) {
+    const label = calibration.yName || "y";
+    const val = formatNumberId(coord.y, calibration.y.decimals);
+    parts.push(compact ? `${label} ≈ ${val}` : `${label} = ${val}`);
+  }
+  return parts.join(compact ? " · " : ", ");
+}
 
 // What a board is made of, for telling a new drawing from the same one read
 // again. Free text is left out: the text model reads the same words a little
@@ -157,6 +223,7 @@ export function matchSentence(board: Board, sentence: string): Match {
 export type ProjectedLine = { source: BoardLine; points: Point[] };
 export type ProjectedMark = { source: BoardMark; x: number; y: number; w: number; h: number; outline?: Point[] };
 export type View = { lines: ProjectedLine[]; marks: ProjectedMark[]; labels: BoardLabel[] };
+export type FittedView = View & { toBoard: (px: number, py: number) => Point };
 
 // Scales a board onto a screen area of the same aspect ratio as the photo.
 export function project(board: Board, width: number, height: number): View {
@@ -173,6 +240,72 @@ export function project(board: Board, width: number, height: number): View {
       outline: mark.shape?.outline.map((p) => ({ x: sx(p.x), y: sy(p.y) })),
     })),
     labels: board.labels.map((label) => ({ ...label, x: sx(label.x), y: sy(label.y), w: sx(label.w), h: sy(label.h) })),
+  };
+}
+
+// Scales a board to cleanly fill a Raba vector canvas while preserving aspect
+// ratio and leaving comfortable padding for labels. Unlike project(), a small
+// drawing photographed in the middle of a large page fills the canvas instead
+// of staying cramped in the centre. toBoard maps screen pixels back to 0-1000.
+export function fitProject(board: Board, width: number, height: number, padShare = 0.1): FittedView {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  const include = (x: number, y: number) => {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+  for (const line of board.lines) for (const p of line.points) include(p.x, p.y);
+  for (const mark of board.marks) {
+    include(mark.x - mark.w / 2, mark.y - mark.h / 2);
+    include(mark.x + mark.w / 2, mark.y + mark.h / 2);
+    if (mark.shape) for (const p of mark.shape.outline) include(p.x, p.y);
+  }
+  for (const label of board.labels) {
+    include(label.x - label.w / 2, label.y - label.h / 2);
+    include(label.x + label.w / 2, label.y + label.h / 2);
+  }
+
+  // Fallback to standard projection if empty or already filling most of the frame.
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (!Number.isFinite(spanX) || spanX < 10 || spanY < 10 || (spanX >= 780 && spanY >= 780)) {
+    const base = project(board, width, height);
+    return {
+      ...base,
+      toBoard: (px, py) => ({ x: (px / (width || 1)) * 1000, y: (py / (height || 1)) * 1000 }),
+    };
+  }
+
+  const usableW = width * (1 - 2 * padShare);
+  const usableH = height * (1 - 2 * padShare);
+  // Preserve visual proportions in the source photo's aspect ratio (width : height).
+  const scale = Math.min(usableW / ((spanX / 1000) * width), usableH / ((spanY / 1000) * height));
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const sx = (x: number) => width / 2 + ((x - cx) / 1000) * width * scale;
+  const sy = (y: number) => height / 2 + ((y - cy) / 1000) * height * scale;
+  const sw = (w: number) => (w / 1000) * width * scale;
+  const sh = (h: number) => (h / 1000) * height * scale;
+
+  return {
+    lines: board.lines.map((line) => ({ source: line, points: line.points.map((p) => ({ x: sx(p.x), y: sy(p.y) })) })),
+    marks: board.marks.map((mark) => ({
+      source: mark,
+      x: sx(mark.x),
+      y: sy(mark.y),
+      w: sw(mark.w),
+      h: sh(mark.h),
+      outline: mark.shape?.outline.map((p) => ({ x: sx(p.x), y: sy(p.y) })),
+    })),
+    labels: board.labels.map((label) => ({ ...label, x: sx(label.x), y: sy(label.y), w: sw(label.w), h: sh(label.h) })),
+    toBoard: (px, py) => ({
+      x: cx + ((px - width / 2) / ((width || 1) * scale)) * 1000,
+      y: cy + ((py - height / 2) / ((height || 1) * scale)) * 1000,
+    }),
   };
 }
 
