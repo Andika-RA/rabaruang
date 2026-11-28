@@ -51,7 +51,7 @@ export default function Home() {
   }, [ready, test.photo]);
 
   const items = [
-    { ok: ocr.isReady, title: "Model baca tulisan", detail: EMULATOR ? "Tidak dimuat di emulator" : ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : ocr.downloadProgress >= 100 ? "Memuat model…" : `Mengunduh ${Math.round(ocr.downloadProgress)}% · sekali saja, butuh internet` },
+    { ok: ocr.isReady, title: "Model baca tulisan", detail: EMULATOR ? "Tidak dimuat di emulator" : ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : ocr.downloadProgress >= 100 ? "Memuat model…" : `Mengunduh ${Math.floor(ocr.downloadProgress)}% · sekali saja, butuh internet` },
     { ok: offline?.state === "ready", title: "Takarir offline (Sorot)", detail: offline === null ? "Memeriksa…" : offline.state === "ready" ? "Siap" : offline.state === "missing" ? "Bahasa Indonesia offline belum terpasang." : offline.reason, action: offline?.state === "missing" ? "download" : undefined },
     { ok: voice === true, title: "Suara bahasa Indonesia", detail: voice === null ? "Memeriksa…" : voice ? "Siap" : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia." },
   ] as const;
