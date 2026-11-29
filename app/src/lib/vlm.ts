@@ -18,7 +18,7 @@ import type { Board } from "./board";
 import { forget } from "./read-board";
 import { NUMBER, type Text, type VlmRefinementInput } from "./vision/scene";
 
-const VLM_SIDE = 384; // compact vision input for fast, low-RAM mobile inference
+const VLM_SIDE = 256; // compact vision input for fast, low-RAM mobile inference
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function decodeBase64(text: string): Uint8Array {
@@ -193,8 +193,8 @@ export async function refineBoardWithLocalVlm(opts: VlmRefineOptions): Promise<V
       initialMessages: [{ role: "system", content: SYSTEM_PROMPT }],
       generationConfig: {
         temperature: 0.1,
-        maxNewTokens: 280,
-        prefillLen: 160,
+        maxNewTokens: 160,
+        prefillLen: 128,
       },
     });
     if (signal?.aborted) return null;

@@ -74,6 +74,7 @@ export function BoardView(props: {
     setVlmStatus("idle");
     if (mode !== "raba" || !reading.photo || !vlm.isReady || !vlm.model) return;
     const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
     setVlmStatus("refining");
     const baseInk = reading.ink ?? { width: reading.photo.width, height: reading.photo.height, horizontal: [], vertical: [], strokes: [], shapes: [] };
     refineBoardWithLocalVlm({
@@ -94,8 +95,15 @@ export function BoardView(props: {
       })
       .catch(() => {
         if (!ctrl.signal.aborted) setVlmStatus("error");
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        if (ctrl.signal.aborted) setVlmStatus((prev) => (prev === "refining" ? "error" : prev));
       });
-    return () => ctrl.abort();
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
   }, [reading, mode, vlm.isReady, vlm.model, vlmTrigger]);
 
   // The board keeps the photo's shape (the sample is 4:3) and fits the space
