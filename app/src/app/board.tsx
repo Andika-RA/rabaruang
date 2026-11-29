@@ -12,8 +12,7 @@ import { getPrefs, usePrefs } from "../lib/use-prefs";
 import type { Reading } from "../lib/read-board";
 import { buzz, playTone, restTone, say, speak, stopTone } from "../lib/sound";
 import { getReading } from "../lib/store";
-import { refineBoardWithLocalVlm } from "../lib/vlm";
-import { useVlm } from "../lib/vlm-provider";
+import { enhanceBoardWithVision, getActiveVisionEnhancer } from "../lib/vlm";
 import { applyVlmRefinement } from "../lib/vision/scene";
 import { BoardPhoto } from "../ui/BoardPhoto";
 import { Button, Chip, Press, ReadoutCard, TopBar } from "../ui/components";
@@ -61,24 +60,23 @@ export function BoardView(props: {
   const [finger, setFinger] = useState<Point | null>(null);
   const [focused, setFocused] = useState(false); // the readout follows TalkBack's focus
   const [area, setArea] = useState<{ width: number; height: number } | null>(null);
-  const vlm = useVlm();
+  const enhancer = getActiveVisionEnhancer();
   const [board, setBoard] = useState<Board>(reading.board);
   const [vlmStatus, setVlmStatus] = useState<"idle" | "refining" | "refined" | "error">("idle");
   const [vlmTrigger, setVlmTrigger] = useState(0);
 
-  // Sync instant deterministic board on every new capture, then automatically
-  // run LFM 2.5 VL 450M in the background (when downloaded upfront) to verify
-  // STEM type, fix OCR scale/label errors, and rebuild the vector canvas live.
+  // Render the offline CV + PP-OCRv6 board immediately. If an optional online
+  // VisionEnhancer (Phase 3 hybrid cloud vision) is registered, enrich in the
+  // background without blocking RabaCanvas.
   useEffect(() => {
     setBoard(reading.board);
     setVlmStatus("idle");
-    if (mode !== "raba" || !reading.photo || !vlm.isReady || !vlm.model) return;
+    if (mode !== "raba" || !reading.photo || !enhancer) return;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 20000);
+    const timer = setTimeout(() => ctrl.abort(), 15000);
     setVlmStatus("refining");
     const baseInk = reading.ink ?? { width: reading.photo.width, height: reading.photo.height, horizontal: [], vertical: [], strokes: [], shapes: [] };
-    refineBoardWithLocalVlm({
-      model: vlm.model,
+    enhanceBoardWithVision({
       photoUri: reading.photo.uri,
       board: reading.board,
       texts: reading.texts,
@@ -104,7 +102,7 @@ export function BoardView(props: {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [reading, mode, vlm.isReady, vlm.model, vlmTrigger]);
+  }, [reading, mode, enhancer, vlmTrigger]);
 
   // The board keeps the photo's shape (the sample is 4:3) and fits the space
   // the other parts leave, so every control stays on screen.
@@ -219,7 +217,7 @@ export function BoardView(props: {
               analysis={board.analysis}
               activeId={shown?.id ?? null}
               vlmStatus={vlmStatus}
-              vlmReady={vlm.isReady && !!reading.photo}
+              vlmReady={!!enhancer && !!reading.photo}
               onRetryVlm={() => setVlmTrigger((n) => n + 1)}
               onSpeakAnalysis={() => {
                 const text = board.analysis?.spoken || board.summary;
@@ -275,9 +273,9 @@ function AnalysisPanel(props: {
   const s = styles();
   const statusLabel =
     vlmStatus === "refining"
-      ? "Memverifikasi visi (AI lokal)…"
+      ? "Menganalisis visi (AI)…"
       : vlmStatus === "refined"
-        ? "Terverifikasi AI lokal"
+        ? "Diperkaya AI"
         : vlmStatus === "error"
           ? "Mode deterministik aktif"
           : "";
