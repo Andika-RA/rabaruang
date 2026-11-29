@@ -5,15 +5,13 @@ import { AccessibilityInfo, PixelRatio, ScrollView, StyleSheet, Text, useWindowD
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RabaTouchView } from "../../modules/raba-touch";
-import { BOARD_WORDS, findPhrase, fitProject, fixCaption, formatCoordinate, isLine, matchSentence, project, rabaNodes, spokenOf, type Board, type BoardAnalysis, type BoardCalibration, type BoardElement, type FittedView, type Point } from "../lib/board";
+import { BOARD_WORDS, findPhrase, fitProject, fixCaption, formatCoordinate, isLine, matchSentence, project, rabaNodes, spokenOf, STEM_KIND_KICKER, STEM_KIND_LABEL, type BoardAnalysis, type BoardCalibration, type BoardElement, type BoardKind, type FittedView, type Point } from "../lib/board";
 import { checkOffline, startCaptions, stopCaptions, type Offline } from "../lib/captions";
 import { captionLog, EMPTY_LOG, type CaptionLine } from "../lib/captions-log";
 import { getPrefs, usePrefs } from "../lib/use-prefs";
 import type { Reading } from "../lib/read-board";
 import { buzz, playTone, restTone, say, speak, stopTone } from "../lib/sound";
 import { getReading } from "../lib/store";
-import { enhanceBoardWithVision, getActiveVisionEnhancer } from "../lib/vlm";
-import { applyVlmRefinement } from "../lib/vision/scene";
 import { BoardPhoto } from "../ui/BoardPhoto";
 import { Button, Chip, Press, ReadoutCard, TopBar } from "../ui/components";
 import { Icon } from "../ui/icons";
@@ -60,49 +58,9 @@ export function BoardView(props: {
   const [finger, setFinger] = useState<Point | null>(null);
   const [focused, setFocused] = useState(false); // the readout follows TalkBack's focus
   const [area, setArea] = useState<{ width: number; height: number } | null>(null);
-  const enhancer = getActiveVisionEnhancer();
-  const [board, setBoard] = useState<Board>(reading.board);
-  const [vlmStatus, setVlmStatus] = useState<"idle" | "refining" | "refined" | "error">("idle");
-  const [vlmTrigger, setVlmTrigger] = useState(0);
-
-  // Render the offline CV + PP-OCRv6 board immediately. If an optional online
-  // VisionEnhancer (Phase 3 hybrid cloud vision) is registered, enrich in the
-  // background without blocking RabaCanvas.
-  useEffect(() => {
-    setBoard(reading.board);
-    setVlmStatus("idle");
-    if (mode !== "raba" || !reading.photo || !enhancer) return;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15000);
-    setVlmStatus("refining");
-    const baseInk = reading.ink ?? { width: reading.photo.width, height: reading.photo.height, horizontal: [], vertical: [], strokes: [], shapes: [] };
-    enhanceBoardWithVision({
-      photoUri: reading.photo.uri,
-      board: reading.board,
-      texts: reading.texts,
-      signal: ctrl.signal,
-    })
-      .then((refinement) => {
-        if (ctrl.signal.aborted) return;
-        if (refinement) {
-          setBoard(applyVlmRefinement(baseInk, reading.texts, refinement));
-          setVlmStatus("refined");
-        } else {
-          setVlmStatus("idle");
-        }
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setVlmStatus("error");
-      })
-      .finally(() => {
-        clearTimeout(timer);
-        if (ctrl.signal.aborted) setVlmStatus((prev) => (prev === "refining" ? "error" : prev));
-      });
-    return () => {
-      clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [reading, mode, enhancer, vlmTrigger]);
+  // The board is always the phone's own deterministic read: nothing leaves the
+  // device, so the panel never waits on or defers to a cloud model.
+  const board = reading.board;
 
   // The board keeps the photo's shape (the sample is 4:3) and fits the space
   // the other parts leave, so every control stays on screen.
@@ -141,6 +99,9 @@ export function BoardView(props: {
   const shown = active && [...board.lines, ...board.marks].includes(active) ? active : null;
   const unsure = board.marks.filter((m) => m.uncertain).length;
   const named = board.marks.filter((m) => m.kind === "point").length;
+  // A graph's axes already say what it is; every other STEM board is named.
+  const detail = unsure ? `${unsure} tulisan kurang jelas` : named ? `${named} titik berlabel` : undefined;
+  const rabaSubtitle = board.kind === "graph" ? detail : detail ? `${STEM_KIND_LABEL[board.kind]} · ${detail}` : STEM_KIND_LABEL[board.kind];
 
   const liveCoordinate = useMemo(() => {
     if (!finger || !rabaView || !board.calibration) return "";
@@ -158,7 +119,7 @@ export function BoardView(props: {
     <View style={[styles().page, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
       <TopBar
         title={mode === "raba" ? board.title || "Papan" : "Sorot"}
-        subtitle={mode === "raba" ? (unsure ? `${unsure} tulisan kurang jelas` : named ? `${named} titik berlabel` : undefined) : "Takarir offline"}
+        subtitle={mode === "raba" ? rabaSubtitle : "Takarir offline"}
         chip={chip}
         onBack={() => router.back()}
       />
@@ -215,10 +176,8 @@ export function BoardView(props: {
           {board.analysis ? (
             <AnalysisPanel
               analysis={board.analysis}
+              kind={board.kind}
               activeId={shown?.id ?? null}
-              vlmStatus={vlmStatus}
-              vlmReady={!!enhancer && !!reading.photo}
-              onRetryVlm={() => setVlmTrigger((n) => n + 1)}
               onSpeakAnalysis={() => {
                 const text = board.analysis?.spoken || board.summary;
                 if (!text) return;
@@ -246,61 +205,41 @@ export function BoardView(props: {
   );
 }
 
-
-const ANALYSIS_KICKER: Record<NonNullable<BoardAnalysis["category"]>, string> = {
-  graph: "INTERPRETASI GRAFIK",
-  geometry: "INTERPRETASI GEOMETRI & RUANG",
-  flowchart: "INTERPRETASI ALUR",
-  formula: "INTERPRETASI RUMUS",
-  diagram: "INTERPRETASI STEM",
-};
-
 // Compact, collapsible general-STEM interpretation panel showing detected
-// structure, interactive element chips, deterministic + live VLM-refined
-// insights, and a subtle automatic verification badge.
+// structure, interactive element chips, and the phone's own deterministic
+// insights. Nothing on this panel needs a network.
 function AnalysisPanel(props: {
   analysis: BoardAnalysis;
+  // The board's kind names the panel, so a geometry or circuit board is never
+  // announced as a graph.
+  kind: BoardKind;
   activeId: string | null;
-  vlmStatus: "idle" | "refining" | "refined" | "error";
-  vlmReady: boolean;
-  onRetryVlm: () => void;
   onSpeakAnalysis: () => void;
   onSelectPoint: (id: string) => void;
 }) {
-  const { analysis, activeId, vlmStatus, vlmReady, onRetryVlm, onSpeakAnalysis, onSelectPoint } = props;
+  const { analysis, kind, activeId, onSpeakAnalysis, onSelectPoint } = props;
   const [expanded, setExpanded] = useState(false);
-  const kicker = ANALYSIS_KICKER[analysis.category ?? "graph"];
+  const kicker = STEM_KIND_KICKER[kind];
   const s = styles();
-  const statusLabel =
-    vlmStatus === "refining"
-      ? "Menganalisis visi (AI)…"
-      : vlmStatus === "refined"
-        ? "Diperkaya AI"
-        : vlmStatus === "error"
-          ? "Mode deterministik aktif"
-          : "";
   return (
     <View style={s.analysisCard}>
+      {/* The kicker names the board's kind. Everything below comes from the
+          phone's own deterministic read, so there is no status to wait on. */}
+      <View style={s.kickerLine}>
+        <Text style={[type.kicker, { color: t.pointText }]}>{kicker}</Text>
+      </View>
       <Press
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`${kicker}. ${analysis.shape}. Ketuk untuk ${expanded ? "menutup" : "melihat"} detail.`}
+        accessibilityLabel={`${analysis.shape}. Ketuk untuk ${expanded ? "menutup" : "melihat"} detail.`}
         onPress={() => setExpanded((v) => !v)}
         style={s.analysisHead}
       >
         <View style={{ flex: 1, gap: 2 }}>
-          <View style={s.kickerLine}>
-            <Text style={[type.kicker, { color: t.pointText }]}>{kicker}</Text>
-            {statusLabel ? (
-              <Text style={[type.small, { color: vlmStatus === "refined" ? t.pointText : t.text3, fontSize: 11 }]}>
-                {`· ${statusLabel}`}
-              </Text>
-            ) : null}
-          </View>
           <Text style={[type.label, { color: t.text1, fontSize: 15 }]} numberOfLines={2}>
             {analysis.shape}
           </Text>
-          {!expanded && vlmStatus === "refined" && analysis.insights[0] ? (
+          {!expanded && analysis.insights[0] ? (
             <Text style={[type.small, { color: t.text2, lineHeight: 18 }]} numberOfLines={2}>
               {analysis.insights[0]}
             </Text>
@@ -346,11 +285,6 @@ function AnalysisPanel(props: {
             <Press accessibilityRole="button" onPress={onSpeakAnalysis} style={s.aiSpeakBtn}>
               <Text style={[type.small, { color: t.primaryText, fontWeight: "700" }]}>Bacakan analisis</Text>
             </Press>
-            {vlmReady && vlmStatus !== "refining" ? (
-              <Press accessibilityRole="button" onPress={onRetryVlm} style={s.aiBtn}>
-                <Text style={[type.small, { color: t.pointText, fontWeight: "700" }]}>Verifikasi ulang AI</Text>
-              </Press>
-            ) : null}
           </View>
         </ScrollView>
       ) : null}
@@ -628,17 +562,16 @@ const styles = themed(() =>
     pillWrap: { position: "absolute", alignSelf: "center", bottom: 10 },
     pill: { minHeight: 40, paddingHorizontal: 16, borderRadius: 999, backgroundColor: t.primary, justifyContent: "center" },
     analysisCard: { borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.line, paddingHorizontal: 14, paddingVertical: 10, gap: 8 },
-    analysisHead: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 36 },
+    analysisHead: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48 },
     kickerLine: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
     pointRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
-    pointPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.line, gap: 1 },
+    pointPill: { minHeight: 48, justifyContent: "center", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.line, gap: 1 },
     pointPillAccent: { borderColor: t.point },
     pointPillActive: { backgroundColor: t.primary, borderColor: t.primaryRing },
     insightScroll: { maxHeight: 180 },
     insightList: { gap: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: t.line },
     aiBox: { marginTop: 4, paddingTop: 8, borderTopWidth: 1, borderTopColor: t.line, gap: 6 },
     aiRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" },
-    aiBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.point },
-    aiSpeakBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.lineStrong },
+    aiSpeakBtn: { minHeight: 48, justifyContent: "center", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.lineStrong },
   }),
 );

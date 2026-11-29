@@ -1,6 +1,21 @@
 /// <reference types="bun" />
 import { expect, test } from "bun:test";
+import * as boardApi from "./board";
 import { SAMPLE_GRAPH, boardCoordinate, boardShape, findPhrase, fitProject, fixCaption, formatCoordinate, formatNumberId, hitTest, isNewBoard, matchSentence, project, rabaNodes, type Board } from "./board";
+
+// The General-STEM kinds board.ts must name, with the copy shown and spoken for
+// each. Read through the module namespace while they are being added: the rest
+// of this file keeps running, so the missing exports show up as failing tests.
+type StemKindApi = {
+  BOARD_KINDS?: readonly string[];
+  isBoardKind?: (kind: unknown) => boolean;
+  STEM_KIND_CATEGORY?: Record<string, string>;
+  STEM_KIND_LABEL?: Record<string, string>;
+  STEM_KIND_SPOKEN?: Record<string, string>;
+  STEM_KIND_KICKER?: Record<string, string>;
+};
+const stemKindApi = boardApi as unknown as StemKindApi;
+const GENERAL_STEM_KINDS = ["graph", "3d_solid", "2d_geometry", "flowchart", "circuit", "formula", "diagram"];
 
 const view = project(SAMPLE_GRAPH, 1000, 1000);
 
@@ -148,4 +163,36 @@ test("piecewise-linear ticks calibrate non-uniform hand-drawn scales (0.1, 0.2, 
   expect(boardCoordinate(cal, 100, 300)?.y).toBeCloseTo(0.5, 5);
   // Halfway between 0.2 (y=500) and 0.5 (y=300) is 0.35.
   expect(boardCoordinate(cal, 100, 400)?.y).toBeCloseTo(0.35, 5);
+});
+
+test("BOARD_KINDS names every General-STEM kind exactly once", () => {
+  const kinds = [...(stemKindApi.BOARD_KINDS ?? [])].sort();
+  expect(kinds).toEqual([...GENERAL_STEM_KINDS].sort());
+});
+
+test("isBoardKind accepts the new 3D, circuit, and 2D geometry kinds, and rejects anything else", () => {
+  for (const kind of ["3d_solid", "circuit", "2d_geometry"]) {
+    expect(stemKindApi.isBoardKind?.(kind)).toBe(true);
+  }
+  expect(stemKindApi.isBoardKind?.("3d")).toBe(false);
+  expect(stemKindApi.isBoardKind?.(null)).toBe(false);
+});
+
+test("every board kind has the category, label, spoken name, and kicker the UI reads", () => {
+  const categories = new Set(["graph", "geometry", "flowchart", "formula", "diagram"]);
+  for (const kind of GENERAL_STEM_KINDS) {
+    expect(categories.has(stemKindApi.STEM_KIND_CATEGORY?.[kind] ?? "")).toBe(true);
+    expect(stemKindApi.STEM_KIND_LABEL?.[kind]?.trim()).toBeTruthy();
+    expect(stemKindApi.STEM_KIND_SPOKEN?.[kind]?.trim()).toBeTruthy();
+    expect(stemKindApi.STEM_KIND_KICKER?.[kind]?.trim()).toBeTruthy();
+  }
+  // A 3D solid is still geometry; a circuit is still a diagram.
+  expect(stemKindApi.STEM_KIND_CATEGORY?.["3d_solid"]).toBe("geometry");
+  expect(stemKindApi.STEM_KIND_CATEGORY?.["circuit"]).toBe("diagram");
+  expect(stemKindApi.STEM_KIND_KICKER?.["circuit"]).toContain("RANGKAIAN");
+});
+
+test("a 3D solid is a different board shape from the same graph, and TalkBack order stays put", () => {
+  expect(boardShape({ ...SAMPLE_GRAPH, kind: "3d_solid" })).not.toBe(boardShape(SAMPLE_GRAPH));
+  expect(rabaNodes(project(SAMPLE_GRAPH, 360, 360)).map((n) => n.id)).toEqual(["x", "y", "curve", "a", "b", "c"]);
 });

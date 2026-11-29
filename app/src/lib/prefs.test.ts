@@ -17,3 +17,15 @@ test("'ask' is kept apart from 'not chosen yet'", () => {
   expect(parsePrefs(JSON.stringify({ mode: "ask" })).mode).toBe("ask");
   expect(parsePrefs(JSON.stringify({ mode: null })).mode).toBeNull();
 });
+
+test("the offline defaults are complete and stay offline", () => {
+  expect(parsePrefs(null)).toEqual({
+    mode: null,
+    theme: "system",
+    captionSize: 28,
+    tone: true,
+    vibrate: true,
+    autoSummary: true,
+    tutorialSeen: false,
+  });
+});

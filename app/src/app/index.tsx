@@ -11,7 +11,6 @@ import { findIndonesianVoice } from "../lib/sound";
 import { EMULATOR, useOcr } from "../lib/ocr";
 import { setReading } from "../lib/store";
 import { getPrefs, setPrefs } from "../lib/use-prefs";
-import { useVlm } from "../lib/vlm-provider";
 import { Button, Card, IconButton, Press } from "../ui/components";
 import { Icon, Logo } from "../ui/icons";
 import { appear, appearAt, EASE_OUT, easeInOut, enter, reflow, sink, useLessMotion } from "../ui/motion";
@@ -23,14 +22,13 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const less = useLessMotion();
   const ocr = useOcr();
-  const vlm = useVlm();
   const [offline, setOffline] = useState<Offline | null>(null);
   const [voice, setVoice] = useState<boolean | null>(null);
   const [note, setNote] = useState("");
-  // null until the student taps it: open by itself while OCR or VLM models are
-  // still downloading upfront, so setup progress is immediately visible.
+  // null until the student taps it: open by itself while the OCR model is still
+  // downloading upfront, so setup progress is immediately visible.
   const [open, setOpen] = useState<boolean | null>(null);
-  const shown = open ?? (!ocr.isReady || (!EMULATOR && !vlm.isReady));
+  const shown = open ?? !ocr.isReady;
 
   const refresh = useCallback(() => {
     checkOffline().then(setOffline);
@@ -65,20 +63,6 @@ export default function Home() {
             : ocr.downloadProgress >= 100
               ? "Memuat model…"
               : `Mengunduh ${Math.floor(ocr.downloadProgress)}% · sekali saja, butuh internet`,
-    },
-    {
-      ok: EMULATOR || vlm.isReady,
-      title: "Model visi STEM (LFM 2.5 VL)",
-      detail: EMULATOR
-        ? "Tidak dimuat di emulator"
-        : vlm.error
-          ? `Gagal dimuat: ${String(vlm.error)}`
-          : vlm.isReady
-            ? "Siap · verifikasi & analisis otomatis saat Raba"
-            : vlm.downloadProgress >= 100
-              ? "Menyiapkan model…"
-              : `Mengunduh ${Math.floor(vlm.downloadProgress)}% · sekali saja, butuh internet`,
-      action: vlm.error ? ("retry-vlm" as const) : undefined,
     },
     {
       ok: offline?.state === "ready",
@@ -165,8 +149,6 @@ export default function Home() {
                     <Text style={[type.small, { color: t.text3 }]}>{item.detail}</Text>
                     {"action" in item && item.action === "download" ? (
                       <Button type="secondary" label="Unduh bahasa Indonesia" icon="download" onPress={async () => setNote(await downloadIndonesian())} style={{ marginTop: 8 }} />
-                    ) : "action" in item && item.action === "retry-vlm" ? (
-                      <Button type="secondary" label="Coba unduh lagi" icon="download" onPress={vlm.retry} style={{ marginTop: 8 }} />
                     ) : null}
                   </View>
                 </Animated.View>

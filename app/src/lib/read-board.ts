@@ -2,7 +2,7 @@
 // testers can see where the seconds go.
 
 import { Directory, File, Paths } from "expo-file-system";
-import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { ImageManipulator, SaveFormat, type ImageManipulatorContext, type ImageRef, type ImageResult } from "expo-image-manipulator";
 import jpeg from "jpeg-js";
 import type { OcrDetection } from "react-native-executorch";
 import type { ImageBuffer } from "react-native-executorch/cv";
@@ -67,11 +67,26 @@ export function forgetOldPhotos() {
   }
 }
 
+// Renders and saves a JPEG, releasing the native context and image handles as
+// soon as the file is written. Live checking reads frames continuously, and a
+// leaked native bitmap per frame is what ran a tester's Galaxy A55 out of
+// memory.
+async function saveJpeg(uri: string, change: (context: ImageManipulatorContext) => void, compress: number): Promise<ImageResult> {
+  const context = ImageManipulator.manipulate(uri);
+  let rendered: ImageRef | null = null;
+  try {
+    change(context);
+    rendered = await context.renderAsync();
+    return await rendered.saveAsync({ format: SaveFormat.JPEG, compress, base64: true });
+  } finally {
+    rendered?.release?.();
+    context.release?.();
+  }
+}
+
 // A small grayscale copy of a photo, for the live camera's quick checks.
 export async function smallGray(uri: string, side: number) {
-  const context = ImageManipulator.manipulate(uri);
-  context.resize({ width: side, height: null });
-  const image = await (await context.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
+  const image = await saveJpeg(uri, (context) => context.resize({ width: side, height: null }), 0.8);
   forget(image.uri);
   const decoded = jpeg.decode(fromBase64(image.base64!), { useTArray: true, formatAsRGBA: true });
   return toGray(new Uint8Array(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength), decoded.width, decoded.height, side);
@@ -89,11 +104,13 @@ export async function readPhoto(
     mark = now;
   };
 
-  const context = ImageManipulator.manipulate(source.uri);
-  if (Math.max(source.width, source.height) > OCR_SIDE) {
-    context.resize(source.width >= source.height ? { width: OCR_SIDE, height: null } : { width: null, height: OCR_SIDE });
-  }
-  const image = await (await context.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.92, base64: true });
+  const image = await saveJpeg(
+    source.uri,
+    (context) => {
+      if (Math.max(source.width, source.height) > OCR_SIDE) context.resize(source.width >= source.height ? { width: OCR_SIDE, height: null } : { width: null, height: OCR_SIDE });
+    },
+    0.92,
+  );
   lap("Perkecil foto");
 
   const decoded = jpeg.decode(fromBase64(image.base64!), { useTArray: true, formatAsRGBA: true });
@@ -192,8 +209,15 @@ function maskAxisAndTicks(
 
   const darkAt = (x: number, y: number) => {
     const idx = (y * width + x) * 4;
-    const luma = 0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]!;
-    return luma < bgLuma - 28;
+    const r = data[idx]!;
+    const g = data[idx + 1]!;
+    const b = data[idx + 2]!;
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    // A blue, red or green marker axis can have a luma close to the board's
+    // while being clearly not the board: its channels are far from the
+    // background's, and its darkest channel is well under the board.
+    const colorDiff = Math.max(Math.abs(bgR - r), Math.abs(bgG - g), Math.abs(bgB - b));
+    return luma < bgLuma - 28 || (colorDiff > 36 && Math.min(r, g, b) < bgLuma - 16);
   };
   const paintBg = (x: number, y: number) => {
     const idx = (y * width + x) * 4;
@@ -311,8 +335,7 @@ async function readPart(
   const crop = { originX: Math.round(x * k), originY: Math.round(y * k), width: Math.round(width * k), height: Math.round(height * k) };
   crop.width = Math.min(source.width - crop.originX, crop.width);
   crop.height = Math.min(source.height - crop.originY, crop.height);
-  const context = ImageManipulator.manipulate(source.uri).crop(crop).resize({ width: Math.round(width * zoom), height: null });
-  const image = await (await context.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.92, base64: true });
+  const image = await saveJpeg(source.uri, (context) => context.crop(crop).resize({ width: Math.round(width * zoom), height: null }), 0.92);
   forget(image.uri);
   const decoded = jpeg.decode(fromBase64(image.base64!), { useTArray: true, formatAsRGBA: true });
   const data = new Uint8Array(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength);

@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
 import { boardCoordinate, type Point } from "../board";
-import { findInk, type Gray } from "./ink";
+import { findInk, type Gray, type Ink } from "./ink";
 import { applyVlmRefinement, buildBoard, fixScales, looksLikeText, splitNumbers, SURE, trend, unreadMarks, withCloserLook, type Text } from "./scene";
 
 const W = 400;
@@ -83,6 +83,47 @@ describe("findInk", () => {
     expect(ink.markers?.length ?? 0).toBeGreaterThanOrEqual(2);
   });
 
+  test("a small (r = 5) X marker on a curve is still detected as a curve marker", () => {
+    // A compact cross whose arms barely clear the curve must not be swallowed by
+    // the median half-width baseline: a fat label's ink used to inflate it.
+    const r = 5;
+    const cx = 198;
+    const cy = 60;
+    const marked = board((stroke) => {
+      drawGraph(stroke);
+      stroke([{ x: cx - r, y: cy - r }, { x: cx + r, y: cy + r }]);
+      stroke([{ x: cx - r, y: cy + r }, { x: cx + r, y: cy - r }]);
+    });
+    const ink = findInk(marked, []);
+    expect(ink.strokes.filter((s) => !s.straight)).toHaveLength(1);
+    const markers = ink.markers ?? [];
+    expect(markers.length).toBeGreaterThanOrEqual(1);
+    expect(Math.min(...markers.map((m) => Math.hypot(m.x - cx, m.y - cy)))).toBeLessThan(12);
+  });
+
+  test("X markers on a resting curve's feet and peak, boxed by OCR as text, are still markers", () => {
+    const cross = (cx: number, cy: number, r = 9) => [
+      [{ x: cx - r, y: cy - r }, { x: cx + r, y: cy + r }],
+      [{ x: cx - r, y: cy + r }, { x: cx + r, y: cy - r }],
+    ];
+    // Feet sit 6 px above the x axis, the way a sketch leans on the axis.
+    const at = [{ x: 80, y: 254 }, { x: 198, y: 74 }, { x: 316, y: 254 }];
+    const resting = parabola.map((p) => ({ x: p.x, y: p.y + 14 }));
+    const marked = board((stroke) => {
+      stroke([{ x: 40, y: 260 }, { x: 380, y: 263 }]);
+      stroke([{ x: 40, y: 260 }, { x: 43, y: 20 }]);
+      stroke(resting);
+      for (const p of at) for (const seg of cross(p.x, p.y)) stroke(seg);
+    });
+    // PP-OCRv6 boxes each X as the letter "X", so all three are erased first.
+    const boxes = at.map((p) => ({ x: p.x - 11, y: p.y - 11, w: 22, h: 22 }));
+    const ink = findInk(marked, boxes);
+    expect(ink.strokes.filter((s) => !s.straight)).toHaveLength(1);
+    const markers = ink.markers ?? [];
+    expect(markers).toHaveLength(3);
+    for (const p of at) expect(Math.min(...markers.map((m) => Math.hypot(m.x - p.x, m.y - p.y)))).toBeLessThan(12);
+  });
+
   test("a closed rectangle is a box, not a stroke", () => {
     const ink = findInk(
       board((stroke) => stroke([{ x: 100, y: 100 }, { x: 220, y: 100 }, { x: 220, y: 170 }, { x: 100, y: 170 }, { x: 100, y: 100 }])),
@@ -144,6 +185,34 @@ describe("findInk", () => {
     expect(Math.min(x.a.x, x.b.x)).toBeLessThan(50);
     expect(Math.max(x.a.x, x.b.x)).toBeGreaterThan(370);
     expect(buildBoard(ink, []).summary).toStartWith("Grafik. Ada dua sumbu, satu kurva.");
+  });
+
+  test("a phone shadow across the right of the paper and a pen-lift gap keep the x axis whole and the curve's right leg", () => {
+    // Seen on a phone photo: the hand casts a smooth shadow over the right
+    // third of the paper, and it lifted for a moment while drawing the x axis.
+    const shadowed = (draw: (stroke: (points: Point[]) => void) => void) => {
+      const seen = board(draw);
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const t = Math.max(0, Math.min(1, (x - W * 0.62) / (W * 0.38)));
+          seen.data[y * W + x] = Math.round(seen.data[y * W + x]! * (1 - 0.65 * t * t * (3 - 2 * t)));
+        }
+      return seen;
+    };
+    const shadowedGappedGraph = shadowed((stroke) => {
+      stroke([{ x: 40, y: 260 }, { x: 190, y: 261 }]);
+      stroke([{ x: 196, y: 262 }, { x: 380, y: 263 }]);
+      stroke([{ x: 40, y: 260 }, { x: 43, y: 20 }]);
+      stroke(parabola);
+    });
+    const ink = findInk(shadowedGappedGraph, []);
+    expect(ink.horizontal).toHaveLength(1);
+    const x = ink.horizontal[0]!;
+    expect(Math.min(x.a.x, x.b.x)).toBeLessThan(50);
+    expect(Math.max(x.a.x, x.b.x)).toBeGreaterThan(370);
+    const curves = ink.strokes.filter((s) => !s.straight);
+    expect(curves.length).toBeGreaterThan(0);
+    expect(Math.max(...curves.flatMap((s) => s.points.map((p) => p.x)))).toBeGreaterThan(290);
   });
 
   describe("a freehand y axis", () => {
@@ -281,6 +350,76 @@ describe("buildBoard", () => {
       expect(p.x).toBeGreaterThanOrEqual(0);
       expect(p.x).toBeLessThanOrEqual(1000);
     }
+  });
+
+  test("a pen lift on the x shaft leaves one axis running to the stub's far end, not a stray straight line", () => {
+    // Seen on paper: the hand lifts before the axis's far end, leaving two
+    // pieces on one shaft, the second 4% of the board on with a small step.
+    const ink: Ink = {
+      width: W,
+      height: H,
+      horizontal: [
+        { a: { x: 60, y: 260 }, b: { x: 250, y: 260 } },
+        { a: { x: 270, y: 261 }, b: { x: 340, y: 262 } },
+      ],
+      vertical: [{ a: { x: 60, y: 260 }, b: { x: 62, y: 40 } }],
+      strokes: [],
+      shapes: [],
+    };
+    const board = buildBoard(ink, []);
+    const x = board.lines.find((l) => l.id === "x");
+    expect(x).toBeDefined();
+    // The x axis now reaches the far end of the collinear stub (340 px of 400).
+    expect(Math.max(...x!.points.map((p) => p.x))).toBeGreaterThanOrEqual(840);
+    // and the stub was not read as a line of its own.
+    expect(board.lines.filter((l) => l.label === "Garis lurus")).toHaveLength(0);
+  });
+
+  test("collinear ink far along the shaft's line does not stretch the axis across the board", () => {
+    // A separate mark on the same row, 90 px (0.18 of the diagonal) past the
+    // shaft's end, is not a pen-lift stub: the axis must stop at its own ink.
+    const ink: Ink = {
+      width: W,
+      height: H,
+      horizontal: [
+        { a: { x: 60, y: 260 }, b: { x: 250, y: 260 } },
+        { a: { x: 340, y: 260 }, b: { x: 390, y: 260 } },
+      ],
+      vertical: [{ a: { x: 60, y: 260 }, b: { x: 62, y: 40 } }],
+      strokes: [],
+      shapes: [],
+    };
+    const board = buildBoard(ink, []);
+    const x = board.lines.find((l) => l.id === "x")!;
+    expect(Math.max(...x.points.map((p) => p.x))).toBeLessThan(700);
+  });
+
+  test("a shaft that stops at a tick is lengthened to the last tick, but a number far off the axis pulls nothing", () => {
+    const tick = (text: string, x: number): Text => ({ text, confidence: 0.95, rect: { x, y: 272, w: 10, h: 14 } });
+    // Ticks every 60 px: the shaft stops between "2" and "3" (about 2.8) at
+    // x: 60..280, so "4" projects 77 px (0.154 of the diagonal) past its end.
+    const ink: Ink = {
+      width: W,
+      height: H,
+      horizontal: [{ a: { x: 60, y: 260 }, b: { x: 280, y: 260 } }],
+      vertical: [{ a: { x: 60, y: 260 }, b: { x: 60, y: 40 } }],
+      strokes: [],
+      shapes: [],
+    };
+    const ticks = [tick("1", 172), tick("2", 232), tick("3", 292), tick("4", 352)];
+    const board = buildBoard(ink, ticks);
+    const x = board.lines.find((l) => l.id === "x")!;
+    // The shaft now runs past the "4" tick's projection (355 px of 400).
+    expect(Math.max(...x.points.map((p) => p.x))).toBeGreaterThanOrEqual(893);
+    // and "4" is the axis's last tick, not a number floating past the shaft.
+    expect(board.calibration?.x?.ticks?.at(-1)?.label).toBe("4");
+    expect(board.calibration?.x?.ticks?.every((tk) => tk.point.x <= Math.max(...x.points.map((p) => p.x)))).toBe(true);
+    // A number far off in the same row (390 px: 0.22 of the diagonal past the
+    // end) does not drag the axis across the rest of the board.
+    const guarded = buildBoard(ink, [...ticks, tick("9", 385)]);
+    const gx = guarded.lines.find((l) => l.id === "x")!;
+    expect(Math.max(...gx.points.map((p) => p.x))).toBeGreaterThanOrEqual(893);
+    expect(Math.max(...gx.points.map((p) => p.x))).toBeLessThan(920);
   });
 });
 
@@ -895,3 +1034,360 @@ describe("live vision OCR cleanup & VLM refinement", () => {
     expect(looksLikeText({ text: "X", confidence: 0.8, rect: { x: 100, y: 100, w: 18, h: 18 } }, W, H)).toBe(true);
   });
 });
+// Vertical slice 4: a hand-drawn X marker survives whatever OCR makes of it —
+// stray punctuation ("x."), a digit glued on ("4x"), or nothing at all (the
+// second X ink.ts finds itself) — and a marker a hand's width from the read one
+// is never deduplicated into it.
+describe("curve markers: OCR tolerance & dedup", () => {
+  const tick = (text: string, x: number, y: number): Text => ({ text, confidence: 0.95, rect: { x, y, w: 14, h: 14 } });
+  const scale = [tick("1", 110, 272), tick("2", 180, 272), tick("3", 250, 272), tick("4", 320, 272), tick("0.1", 10, 215), tick("0.2", 10, 175), tick("0.5", 10, 55)];
+
+  test("'x.', '4x' on the curve, and a second CV X 40 px away are P1, P2, P3", () => {
+    const ink: Ink = {
+      width: W,
+      height: H,
+      horizontal: [{ a: { x: 40, y: 260 }, b: { x: 380, y: 263 } }],
+      vertical: [{ a: { x: 40, y: 260 }, b: { x: 43, y: 20 } }],
+      strokes: [{ points: parabola, straight: false }],
+      shapes: [],
+      // 40 px below the OCR "x." at (150, 90): 0.08 of the 500 px diagonal.
+      markers: [{ x: 150, y: 130 }],
+    };
+    const texts: Text[] = [
+      ...scale,
+      { text: "x.", confidence: 0.92, rect: { x: 143, y: 83, w: 14, h: 14 } },
+      { text: "4x", confidence: 0.92, rect: { x: 243, y: 88, w: 14, h: 14 } },
+    ];
+    const result = buildBoard(ink, texts);
+    expect(result.calibration?.x).toBeDefined();
+    const points = result.marks.filter((m) => m.kind === "point");
+    expect(points.map((m) => m.label)).toEqual(["P1", "P2", "P3"]);
+    // A marker glued to a digit is a point, never a stray label or spoken word.
+    expect(result.marks.some((m) => m.kind === "text" && m.label === "4x")).toBe(false);
+    expect(result.summary).not.toContain("4x");
+  });
+});
+
+// Vertical slice 4: the General-STEM kinds the interpreter already knows must
+// survive buildBoard and applyVlmRefinement, so a circuit is never spoken as a
+// flowchart and a solid never as a flat drawing. The copy must never send the
+// student to a removed "AI Lokal" button.
+describe("general-STEM kinds end-to-end", () => {
+  const solidInk: Ink = {
+    width: 500,
+    height: 500,
+    horizontal: [],
+    vertical: [],
+    strokes: [
+      { points: [{ x: 120, y: 180 }, { x: 180, y: 120 }], straight: true },
+      { points: [{ x: 320, y: 180 }, { x: 380, y: 120 }], straight: true },
+    ],
+    shapes: [{ name: "persegi", x: 120, y: 180, w: 200, h: 200, outline: [{ x: 120, y: 180 }, { x: 320, y: 180 }, { x: 320, y: 380 }, { x: 120, y: 380 }] }],
+  };
+  const solidTexts: Text[] = [{ text: "6 cm", confidence: 0.92, rect: { x: 200, y: 392, w: 48, h: 22 } }];
+  const circuitInk: Ink = {
+    width: 500,
+    height: 400,
+    horizontal: [],
+    vertical: [],
+    strokes: [
+      { points: [{ x: 120, y: 150 }, { x: 320, y: 150 }], straight: true },
+      { points: [{ x: 200, y: 190 }, { x: 320, y: 190 }], straight: true },
+    ],
+    shapes: [
+      { name: "persegi panjang", x: 120, y: 140, w: 80, h: 60, outline: [{ x: 120, y: 140 }, { x: 200, y: 140 }, { x: 200, y: 200 }, { x: 120, y: 200 }] },
+      {
+        name: "lingkaran",
+        x: 320,
+        y: 130,
+        w: 60,
+        h: 60,
+        outline: [
+          { x: 350, y: 130 }, { x: 371, y: 139 }, { x: 380, y: 160 }, { x: 371, y: 181 },
+          { x: 350, y: 190 }, { x: 329, y: 181 }, { x: 320, y: 160 }, { x: 329, y: 139 },
+        ],
+      },
+    ],
+  };
+  const circuitTexts: Text[] = [{ text: "9 V", confidence: 0.92, rect: { x: 130, y: 212, w: 36, h: 20 } }];
+
+  test("applyVlmRefinement keeps kind 3d_solid with a geometry category", () => {
+    const refined = applyVlmRefinement(solidInk, solidTexts, { kind: "3d_solid" });
+    expect(refined.kind).toBe("3d_solid");
+    expect(refined.analysis?.category).toBe("geometry");
+    expect(refined.title).toBe("Bangun Ruang");
+    expect(refined.analysis?.shape).toStartWith("Bangun ruang");
+    expect(refined.analysis?.trend).toBe("bangun ruang");
+  });
+
+  test("2d geometry keeps a flat headline, so a solid and a flat drawing read differently", () => {
+    const flat = buildBoard(solidInk, solidTexts, { kind: "2d_geometry" });
+    expect(flat.kind).toBe("2d_geometry");
+    expect(flat.title).toBe("Geometri 2D");
+    expect(flat.analysis?.shape).toStartWith("Bangun datar");
+    expect(flat.analysis?.trend).toBe("bangun datar");
+  });
+
+  test("applyVlmRefinement keeps kind circuit with a diagram category", () => {
+    const refined = applyVlmRefinement(circuitInk, circuitTexts, { kind: "circuit" });
+    expect(refined.kind).toBe("circuit");
+    expect(refined.analysis?.category).toBe("diagram");
+  });
+
+  test("a circuit reads as a circuit with no VLM summary override and no AI Lokal copy", () => {
+    const result = buildBoard(circuitInk, circuitTexts, { kind: "circuit" });
+    expect(result.kind).toBe("circuit");
+    expect(result.title).toBe("Rangkaian");
+    expect(result.analysis?.category).toBe("diagram");
+    expect(result.analysis?.insights[0]).toStartWith("Rangkaian listrik");
+    expect(result.analysis?.spoken).toStartWith("Rangkaian listrik");
+    const copy = [result.summary, result.analysis?.spoken ?? "", ...(result.analysis?.insights ?? [])].join(" ");
+    expect(copy).not.toContain("AI Lokal");
+  });
+
+  test("a circuit with no boxed components never says '0 komponen'", () => {
+    const wiresOnly: Ink = { ...circuitInk, shapes: [] };
+    const result = buildBoard(wiresOnly, circuitTexts, { kind: "circuit" });
+    expect(result.analysis?.insights[0]).toStartWith("Rangkaian listrik");
+    const copy = [result.summary, result.analysis?.spoken ?? "", ...(result.analysis?.insights ?? []), ...(result.analysis?.segments ?? [])].join(" ");
+    expect(copy).not.toContain("0 komponen");
+    expect(copy).toContain("elemen rangkaian");
+  });
+
+  test("interpret.ts keeps no stale AI Lokal instruction", async () => {
+    const source = await Bun.file(new URL("./interpret.ts", import.meta.url)).text();
+    const stale = source.split("\n").filter((line) => line.includes("AI Lokal"));
+    expect(stale).toEqual([]);
+  });
+});
+
+// Offline breadth: a calibrated straight line is a linear graph, axis intercepts
+// and curve crossings are spoken, orthogonal wires are never mistaken for axes,
+// and the General-STEM kinds are named without a network round trip.
+describe("offline STEM breadth", () => {
+  const tick = (text: string, x: number, y: number, w = 20, h = 24): Text => ({ text, confidence: 0.95, rect: { x, y, w, h } });
+
+  // x and y both run -2..2 through an origin at (300, 300), a tick every 120 px.
+  const crossInk = (strokes: Ink["strokes"]): Ink => ({
+    width: 600,
+    height: 600,
+    horizontal: [{ a: { x: 60, y: 300 }, b: { x: 560, y: 300 } }],
+    vertical: [{ a: { x: 300, y: 560 }, b: { x: 300, y: 60 } }],
+    strokes,
+    shapes: [],
+  });
+  const crossTexts: Text[] = [
+    tick("-2", 50, 315),
+    tick("-1", 170, 315),
+    tick("1", 410, 315),
+    tick("2", 530, 315),
+    tick("-2", 250, 528, 40),
+    tick("-1", 250, 408, 40),
+    tick("1", 250, 168, 40),
+    tick("2", 250, 48, 40),
+  ];
+
+  // y = 2x + 1 on a calibrated board: x runs 1..4, y runs 3..9.
+  const linearInk: Ink = {
+    width: 600,
+    height: 600,
+    horizontal: [{ a: { x: 100, y: 450 }, b: { x: 520, y: 450 } }],
+    vertical: [{ a: { x: 100, y: 460 }, b: { x: 100, y: 80 } }],
+    strokes: [{ points: [{ x: 200, y: 340 }, { x: 400, y: 180 }], straight: true }],
+    shapes: [],
+  };
+  const linearTexts: Text[] = [
+    tick("1", 190, 465),
+    tick("2", 290, 465),
+    tick("3", 390, 465),
+    tick("4", 490, 465),
+    tick("3", 32, 328, 36),
+    tick("5", 32, 248, 36),
+    tick("7", 32, 168, 36),
+    tick("9", 32, 88, 36),
+  ];
+
+  test("interpret.ts keeps no stale online-vision instruction", async () => {
+    const source = await Bun.file(new URL("./interpret.ts", import.meta.url)).text();
+    expect(source).not.toContain("Visi online");
+    expect(source).not.toContain("AI Lokal");
+  });
+
+  test("a calibrated straight line is a linear graph, not a generic sketch", () => {
+    const result = buildBoard(linearInk, [...linearTexts, { text: "X", confidence: 0.92, rect: { x: 293, y: 253, w: 14, h: 14 } }]);
+    expect(result.kind).toBe("graph");
+    expect(result.analysis?.category).toBe("graph");
+    expect(result.analysis?.shape).toBe("Garis linear naik");
+    expect(result.analysis?.xRange).toBe("1 sampai 4");
+    expect(result.analysis?.segments[0]).toContain("x = 1");
+    expect(result.analysis?.segments[0]).toContain("y = 3");
+    expect(result.analysis?.insights.some((line) => line.includes("Kemiringan") && line.includes("2"))).toBe(true);
+    expect(result.analysis?.points.length).toBe(1);
+    expect(result.analysis?.points[0]?.coordText).toContain("x = 2");
+    expect(result.summary).not.toContain("Diagram / Sketsa STEM");
+    expect(result.summary).toContain("garis linear naik");
+  });
+
+  test("a calibrated line's X and Y intercepts are found and named", () => {
+    const result = buildBoard(crossInk([{ points: [{ x: 180, y: 60 }, { x: 540, y: 420 }], straight: true }]), crossTexts);
+    expect(result.calibration?.x).toBeDefined();
+    expect(result.calibration?.y).toBeDefined();
+    expect(result.analysis?.insights.some((line) => line.includes("sumbu X") && line.includes("x = 1"))).toBe(true);
+    expect(result.analysis?.insights.some((line) => line.includes("sumbu Y") && line.includes("y = 1"))).toBe(true);
+  });
+
+  test("two crossing curves are summarised and their intersection is spoken", () => {
+    const result = buildBoard(
+      crossInk([
+        { points: [{ x: 180, y: 60 }, { x: 540, y: 420 }], straight: true },
+        { points: [{ x: 180, y: 420 }, { x: 540, y: 60 }], straight: true },
+      ]),
+      crossTexts,
+    );
+    expect(result.analysis?.insights.some((line) => line.includes("Kurva kedua"))).toBe(true);
+    const crossed = result.analysis?.insights.find((line) => line.includes("Dua kurva berpotongan"));
+    expect(crossed).toBeDefined();
+    expect(crossed).toContain("x = 0,5");
+    expect(result.summary).toContain("berpotongan");
+  });
+
+  test("orthogonal wires between components are links, never axes: a sketched circuit stays a circuit", () => {
+    const wires: Ink = {
+      width: 500,
+      height: 400,
+      horizontal: [{ a: { x: 120, y: 150 }, b: { x: 320, y: 150 } }],
+      vertical: [{ a: { x: 320, y: 150 }, b: { x: 320, y: 330 } }],
+      strokes: [],
+      shapes: [
+        { name: "persegi panjang", x: 120, y: 140, w: 80, h: 60, outline: [{ x: 120, y: 140 }, { x: 200, y: 140 }, { x: 200, y: 200 }, { x: 120, y: 200 }] },
+        { name: "lingkaran", x: 320, y: 130, w: 60, h: 60, outline: [{ x: 350, y: 130 }, { x: 380, y: 160 }, { x: 350, y: 190 }, { x: 320, y: 160 }] },
+      ],
+    };
+    const labels: Text[] = [{ text: "saklar", confidence: 0.95, rect: { x: 60, y: 200, w: 50, h: 18 } }];
+    const result = buildBoard(wires, labels);
+    expect(result.kind).toBe("circuit");
+    expect(result.lines.filter((line) => line.role === "axis")).toHaveLength(0);
+    expect(result.lines.filter((line) => line.role === "link").length).toBeGreaterThanOrEqual(2);
+    expect(result.analysis?.category).toBe("diagram");
+  });
+
+  const solidInk: Ink = {
+    width: 500,
+    height: 500,
+    horizontal: [],
+    vertical: [],
+    strokes: [
+      { points: [{ x: 120, y: 180 }, { x: 180, y: 120 }], straight: true },
+      { points: [{ x: 320, y: 180 }, { x: 380, y: 120 }], straight: true },
+    ],
+    shapes: [{ name: "persegi", x: 120, y: 180, w: 200, h: 200, outline: [{ x: 120, y: 180 }, { x: 320, y: 180 }, { x: 320, y: 380 }, { x: 120, y: 380 }] }],
+  };
+
+  test("a 3D projection is classified as a solid offline, keeping its dimensions", () => {
+    const result = buildBoard(solidInk, [{ text: "6 cm", confidence: 0.92, rect: { x: 200, y: 392, w: 48, h: 22 } }]);
+    expect(result.kind).toBe("3d_solid");
+    expect(result.title).toBe("Bangun Ruang");
+    expect(result.analysis?.category).toBe("geometry");
+    expect(result.analysis?.insights.some((line) => line.includes("6 cm"))).toBe(true);
+  });
+
+  test("a dimension written just outside a side belongs to the shape, not to a loose label", () => {
+    const result = buildBoard(solidInk, [{ text: "6 cm", confidence: 0.92, rect: { x: 200, y: 392, w: 48, h: 22 } }]);
+    expect(result.marks.some((mark) => mark.kind === "text" && mark.label === "6 cm")).toBe(false);
+    expect(result.summary).toContain("6 cm");
+    expect(result.analysis?.insights.some((line) => line.includes("6 cm"))).toBe(true);
+  });
+
+  test("a single measured triangle is 2D geometry, with its properties", () => {
+    const ink: Ink = {
+      width: 500,
+      height: 500,
+      horizontal: [],
+      vertical: [],
+      strokes: [],
+      shapes: [{ name: "segitiga siku-siku", x: 100, y: 100, w: 220, h: 200, outline: [{ x: 100, y: 300 }, { x: 100, y: 100 }, { x: 320, y: 300 }] }],
+    };
+    const result = buildBoard(ink, [{ text: "6 cm", confidence: 0.92, rect: { x: 140, y: 200, w: 44, h: 20 } }]);
+    expect(result.kind).toBe("2d_geometry");
+    expect(result.title).toBe("Geometri 2D");
+    expect(result.analysis?.shape).toStartWith("Bangun datar");
+    expect(result.analysis?.insights.some((line) => line.includes("siku-siku"))).toBe(true);
+  });
+
+  test("a flowchart's decision diamond and its rounded start/end nodes are named", () => {
+    const ink: Ink = {
+      width: 500,
+      height: 500,
+      horizontal: [],
+      vertical: [],
+      strokes: [
+        { points: [{ x: 250, y: 100 }, { x: 250, y: 130 }], straight: true },
+        { points: [{ x: 250, y: 200 }, { x: 250, y: 230 }], straight: true },
+        { points: [{ x: 250, y: 310 }, { x: 250, y: 340 }], straight: true },
+      ],
+      shapes: [
+        { name: "elips", x: 190, y: 30, w: 120, h: 70, outline: [{ x: 250, y: 30 }, { x: 310, y: 65 }, { x: 250, y: 100 }, { x: 190, y: 65 }] },
+        { name: "persegi panjang", x: 190, y: 130, w: 120, h: 70, outline: [{ x: 190, y: 130 }, { x: 310, y: 130 }, { x: 310, y: 200 }, { x: 190, y: 200 }] },
+        { name: "belah ketupat", x: 190, y: 230, w: 120, h: 80, outline: [{ x: 250, y: 230 }, { x: 310, y: 270 }, { x: 250, y: 310 }, { x: 190, y: 270 }] },
+        { name: "elips", x: 190, y: 340, w: 120, h: 70, outline: [{ x: 250, y: 340 }, { x: 310, y: 375 }, { x: 250, y: 410 }, { x: 190, y: 375 }] },
+      ],
+    };
+    const labels: Text[] = [
+      { text: "Mulai", confidence: 0.95, rect: { x: 225, y: 55, w: 50, h: 20 } },
+      { text: "Proses", confidence: 0.95, rect: { x: 220, y: 155, w: 60, h: 20 } },
+      { text: "Keputusan?", confidence: 0.95, rect: { x: 215, y: 260, w: 70, h: 20 } },
+      { text: "Selesai", confidence: 0.95, rect: { x: 220, y: 365, w: 60, h: 20 } },
+    ];
+    const result = buildBoard(ink, labels);
+    expect(result.kind).toBe("flowchart");
+    expect(result.analysis?.category).toBe("flowchart");
+    expect(result.analysis?.insights.some((line) => line.includes("keputusan") && line.includes("Keputusan?"))).toBe(true);
+    expect(result.analysis?.insights.some((line) => line.includes("awal/akhir") && line.includes("Mulai") && line.includes("Selesai"))).toBe(true);
+    expect(result.analysis?.insights.some((line) => line.includes("proses") && line.includes("Proses"))).toBe(true);
+    expect(result.analysis?.points.map((p) => p.roleLabel)).toContain("Keputusan");
+  });
+
+  test("a circuit's voltage, resistance, and current are grouped and its topology named", () => {
+    const wires: Ink = {
+      width: 500,
+      height: 400,
+      horizontal: [],
+      vertical: [],
+      strokes: [
+        { points: [{ x: 120, y: 150 }, { x: 320, y: 150 }], straight: true },
+        { points: [{ x: 200, y: 190 }, { x: 320, y: 190 }], straight: true },
+      ],
+      shapes: [
+        { name: "persegi panjang", x: 120, y: 140, w: 80, h: 60, outline: [{ x: 120, y: 140 }, { x: 200, y: 140 }, { x: 200, y: 200 }, { x: 120, y: 200 }] },
+        { name: "lingkaran", x: 320, y: 130, w: 60, h: 60, outline: [{ x: 350, y: 130 }, { x: 380, y: 160 }, { x: 350, y: 190 }, { x: 320, y: 160 }] },
+      ],
+    };
+    const labels: Text[] = [
+      { text: "9 V", confidence: 0.92, rect: { x: 130, y: 212, w: 36, h: 20 } },
+      { text: "3 ohm", confidence: 0.92, rect: { x: 230, y: 250, w: 60, h: 20 } },
+      { text: "2 A", confidence: 0.92, rect: { x: 400, y: 240, w: 44, h: 20 } },
+    ];
+    const result = buildBoard(wires, labels);
+    expect(result.kind).toBe("circuit");
+    expect(result.analysis?.insights.some((line) => line.includes("Tegangan") && line.includes("9 V"))).toBe(true);
+    expect(result.analysis?.insights.some((line) => line.includes("Hambatan") && line.includes("3 ohm"))).toBe(true);
+    expect(result.analysis?.insights.some((line) => line.includes("Arus") && line.includes("2 A"))).toBe(true);
+    expect(result.analysis?.insights.some((line) => line.includes("seri"))).toBe(true);
+  });
+
+  test("formulas are subtyped and read out in Indonesian", () => {
+    const formula = (text: string) =>
+      buildBoard({ width: 400, height: 300, horizontal: [], vertical: [], strokes: [], shapes: [] }, [{ text, confidence: 0.95, rect: { x: 100, y: 120, w: 200, h: 28 } }]);
+    const physics = formula("F = m * a");
+    expect(physics.kind).toBe("formula");
+    expect(physics.analysis?.shape).toBe("Rumus / persamaan aljabar");
+    expect(physics.analysis?.spoken).toContain("F = m * a");
+    expect(physics.analysis?.spoken).toContain("sama dengan");
+    expect(physics.analysis?.insights.some((line) => line.includes("Rumus / persamaan aljabar"))).toBe(true);
+    expect(formula("x^2 - 4 = 0").analysis?.shape).toBe("Persamaan kuadrat");
+    expect(formula("y = 2x + 1").analysis?.shape).toBe("Persamaan linear");
+    expect(formula("sin x = 0,5").analysis?.shape).toBe("Fungsi trigonometri");
+  });
+});
+
+
