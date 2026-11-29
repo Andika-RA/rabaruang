@@ -10,7 +10,7 @@ import { memo, useEffect, type ComponentProps } from "react";
 import { View } from "react-native";
 import Animated, { interpolate, useAnimatedProps, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import Svg, { Circle, G, Line, Path, Polygon, Polyline, Rect, Text as SvgText } from "react-native-svg";
-import type { AxisScale, Board, BoardElement, Point, View as BoardView } from "../lib/board";
+import { STEM_KIND_LABEL, type AxisScale, type Board, type BoardElement, type BoardKind, type Point, type View as BoardView } from "../lib/board";
 import { easeOut, useLessMotion } from "./motion";
 import { font, t } from "./theme";
 
@@ -18,6 +18,19 @@ const AnimatedPolyline = Animated.createAnimatedComponent(Polyline);
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const AnimatedG = Animated.createAnimatedComponent(G);
 const DRAW_MS = 700; // the board's one big moment; labels finish by the end
+
+// Stroke weights per kind. Graphs keep the glowing curve of the Figma design;
+// general-STEM boards (geometry, circuits, flowcharts, formulas) are line art,
+// so they draw clean and flat with no glow washing out their detail.
+const KIND_STROKE: Record<BoardKind, { curve: number; line: number; glow: number }> = {
+  graph: { curve: 5, line: 3.5, glow: 14 },
+  "3d_solid": { curve: 3, line: 2.5, glow: 0 },
+  "2d_geometry": { curve: 3, line: 2.5, glow: 0 },
+  flowchart: { curve: 3.5, line: 2.5, glow: 0 },
+  circuit: { curve: 3, line: 2.5, glow: 0 },
+  formula: { curve: 3, line: 2.5, glow: 0 },
+  diagram: { curve: 3, line: 2.5, glow: 0 },
+};
 
 const pts = (points: Point[]) => points.map((p) => `${p.x},${p.y}`).join(" ");
 // Keeps a box of the given half size inside 0..max, with a small margin.
@@ -91,6 +104,12 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
     drawn.set(withTiming(1, { duration: DRAW_MS, easing: easeOut }));
   }, [board, less, drawn]);
   const labels = useAnimatedProps(() => ({ opacity: interpolate(drawn.get(), [0.45, 1], [0, 1], "clamp") }));
+  const stroke = KIND_STROKE[board.kind];
+  const shaped = board.kind !== "graph";
+  // A small visual-only badge naming the kind; TalkBack hears it from the
+  // native layer, so this text is never a separate accessible node.
+  const badgeText = shaped ? STEM_KIND_LABEL[board.kind] : "";
+  const badgeW = Math.max(64, badgeText.length * 7.5 + 22);
 
   const toScreen = (p: Point): Point => (view.toView ? view.toView(p.x, p.y) : { x: (p.x / 1000) * width, y: (p.y / 1000) * height });
 
@@ -168,7 +187,7 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
           const arrow = tail && tip ? axisArrowPath(tail, tip) : "";
           return (
             <G key={line.source.id}>
-              <DrawnLine points={p} drawn={drawn} fill="none" stroke={on ? t.point : t.graphAxis} strokeWidth={on ? 4 : 2.5} strokeLinecap="round" strokeLinejoin="round" />
+              <DrawnLine points={p} drawn={drawn} fill="none" stroke={on ? t.point : t.graphAxis} strokeWidth={on ? 4 : shaped ? stroke.line : 2.5} strokeLinecap="round" strokeLinejoin="round" />
               {arrow ? <AnimatedG animatedProps={labels}><Path d={arrow} fill="none" stroke={on ? t.point : t.graphAxis} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" /></AnimatedG> : null}
             </G>
           );
@@ -176,15 +195,19 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
         if (line.source.role === "curve") {
           return (
             <G key={line.source.id}>
-              <DrawnCurve points={p} drawn={drawn} fill="none" stroke={on ? "rgba(20,184,166,0.35)" : t.graphGlow} strokeWidth={14} strokeLinecap="round" strokeLinejoin="round" />
-              <DrawnCurve points={p} drawn={drawn} fill="none" stroke={on ? t.point : t.graphCurve} strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" />
+              {stroke.glow ? (
+                <DrawnCurve points={p} drawn={drawn} fill="none" stroke={on ? "rgba(20,184,166,0.35)" : t.graphGlow} strokeWidth={stroke.glow} strokeLinecap="round" strokeLinejoin="round" />
+              ) : null}
+              <DrawnCurve points={p} drawn={drawn} fill="none" stroke={on ? t.point : t.graphCurve} strokeWidth={stroke.curve} strokeLinecap="round" strokeLinejoin="round" />
             </G>
           );
         }
         return (
           <G key={line.source.id}>
-            <DrawnLine points={p} drawn={drawn} fill="none" stroke={on ? "rgba(20,184,166,0.35)" : t.graphGlow} strokeWidth={14} strokeLinecap="round" strokeLinejoin="round" />
-            <DrawnLine points={p} drawn={drawn} fill="none" stroke={on ? t.point : t.graphCurve} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" />
+            {stroke.glow ? (
+              <DrawnLine points={p} drawn={drawn} fill="none" stroke={on ? "rgba(20,184,166,0.35)" : t.graphGlow} strokeWidth={stroke.glow} strokeLinecap="round" strokeLinejoin="round" />
+            ) : null}
+            <DrawnLine points={p} drawn={drawn} fill="none" stroke={on ? t.point : t.graphCurve} strokeWidth={stroke.line} strokeLinecap="round" strokeLinejoin="round" />
           </G>
         );
       })}
@@ -192,7 +215,14 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
       <AnimatedG animatedProps={labels}>
         {view.marks.map((mark) => {
           const m = mark.source;
-          if (mark.outline) return <Polygon key={m.id} points={pts(mark.outline)} fill="none" stroke={t.graphCurve} strokeWidth={3} strokeLinejoin="round" />;
+          if (mark.outline)
+            return shaped ? (
+              // A solid's face or a shape's outline is filled faintly in the
+              // shadow tone, so front and back faces stay distinguishable.
+              <Polygon key={m.id} points={pts(mark.outline)} fill={t.labelBg} fillOpacity={0.55} stroke={t.graphCurve} strokeWidth={stroke.line} strokeLinejoin="round" />
+            ) : (
+              <Polygon key={m.id} points={pts(mark.outline)} fill="none" stroke={t.graphCurve} strokeWidth={3} strokeLinejoin="round" />
+            );
           if (m.uncertain) {
             const w = Math.max(34, Math.min(mark.w, 120));
             const { x, y } = placeBadge(mark.x, mark.y, w, 26);
@@ -238,6 +268,15 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
           );
         })}
       </AnimatedG>
+
+      {shaped ? (
+        <G>
+          <Rect x={10} y={10} width={badgeW} height={24} rx={12} fill={t.labelBg} fillOpacity={0.9} stroke={t.graphCurve} strokeOpacity={0.6} strokeWidth={1} />
+          <SvgText x={10 + badgeW / 2} y={26.5} fill={t.text2} fontSize={12} fontWeight="700" fontFamily={font.read} textAnchor="middle">
+            {badgeText}
+          </SvgText>
+        </G>
+      ) : null}
 
       {finger ? (
         <G>

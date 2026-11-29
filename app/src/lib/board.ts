@@ -3,6 +3,59 @@
 
 export type Point = { x: number; y: number };
 
+// Every kind of General-STEM board Raba reads: the ones the interpreter already
+// handles, plus 3D solids, 2D geometry, and circuits.
+export type BoardKind = "graph" | "3d_solid" | "2d_geometry" | "flowchart" | "circuit" | "formula" | "diagram";
+
+// The narrower bucket a board analysis falls into; several kinds share one.
+export type BoardAnalysisCategory = "graph" | "geometry" | "flowchart" | "formula" | "diagram";
+
+export const BOARD_KINDS: readonly BoardKind[] = ["graph", "3d_solid", "2d_geometry", "flowchart", "circuit", "formula", "diagram"];
+
+export const isBoardKind = (kind: unknown): kind is BoardKind =>
+  typeof kind === "string" && (BOARD_KINDS as readonly string[]).includes(kind);
+
+// How each kind is grouped, named, spoken, and titled on screen.
+export const STEM_KIND_CATEGORY: Record<BoardKind, BoardAnalysisCategory> = {
+  graph: "graph",
+  "3d_solid": "geometry",
+  "2d_geometry": "geometry",
+  flowchart: "flowchart",
+  circuit: "diagram",
+  formula: "formula",
+  diagram: "diagram",
+};
+
+export const STEM_KIND_LABEL: Record<BoardKind, string> = {
+  graph: "Grafik",
+  "3d_solid": "Bangun Ruang",
+  "2d_geometry": "Geometri 2D",
+  flowchart: "Diagram Alur",
+  circuit: "Rangkaian",
+  formula: "Rumus",
+  diagram: "Diagram",
+};
+
+export const STEM_KIND_SPOKEN: Record<BoardKind, string> = {
+  graph: "grafik dengan sumbu",
+  "3d_solid": "bangun ruang tiga dimensi",
+  "2d_geometry": "bangun datar dua dimensi",
+  flowchart: "diagram alur",
+  circuit: "rangkaian listrik",
+  formula: "rumus atau persamaan",
+  diagram: "diagram",
+};
+
+export const STEM_KIND_KICKER: Record<BoardKind, string> = {
+  graph: "GRAFIK",
+  "3d_solid": "BANGUN RUANG",
+  "2d_geometry": "GEOMETRI 2D",
+  flowchart: "DIAGRAM ALUR",
+  circuit: "RANGKAIAN",
+  formula: "RUMUS",
+  diagram: "DIAGRAM",
+};
+
 // One calibrated scale tick on an axis, in 0-1000 board coordinates.
 export type AxisTick = {
   // Projection along the axis unit vector (in 0-1000 board coordinates).
@@ -53,7 +106,7 @@ export type BoardAnalysisPoint = {
 // (graphs, 2D/3D geometry, flowcharts, diagrams, or formulas), computed
 // deterministically on-device.
 export type BoardAnalysis = {
-  category?: "graph" | "geometry" | "flowchart" | "formula" | "diagram";
+  category?: BoardAnalysisCategory;
   shape: string;
   trend: string;
   symmetry?: string;
@@ -100,7 +153,7 @@ export type BoardLabel = { text: string; x: number; y: number; w: number; h: num
 export type Board = {
   found: boolean;
   hint: string;
-  kind: "graph" | "flowchart" | "diagram" | "formula";
+  kind: BoardKind;
   title: string;
   summary: string;
   uncertain: string;

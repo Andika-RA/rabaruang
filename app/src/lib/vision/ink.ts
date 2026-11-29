@@ -30,20 +30,50 @@ export function toGray(rgba: Uint8Array, width: number, height: number, maxSide:
   const w = Math.max(1, Math.round(width * scale));
   const h = Math.max(1, Math.round(height * scale));
   const data = new Uint8Array(w * h);
+  // Whether this is a light whiteboard/paper or a dark blackboard/screen, from
+  // a bounded sample of the photo before it is averaged down: 400 evenly
+  // spaced pixels settle the median brightness just as well as every pixel,
+  // and median ignores the markers, which cover little of the board.
+  const total = width * height;
+  const step = Math.max(1, Math.floor(total / 400));
+  const samples: number[] = [];
+  for (let i = 0; i < total; i += step) {
+    const o = i * 4;
+    samples.push(rgba[o]! * 0.299 + rgba[o + 1]! * 0.587 + rgba[o + 2]! * 0.114);
+  }
+  samples.sort((a, b) => a - b);
+  const light = (samples[samples.length >> 1] ?? 0) >= 110;
   for (let y = 0; y < h; y++) {
     const y0 = Math.floor((y * height) / h);
     const y1 = Math.max(y0 + 1, Math.floor(((y + 1) * height) / h));
     for (let x = 0; x < w; x++) {
       const x0 = Math.floor((x * width) / w);
       const x1 = Math.max(x0 + 1, Math.floor(((x + 1) * width) / w));
-      let sum = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
       for (let sy = y0; sy < y1; sy++) {
         for (let sx = x0; sx < x1; sx++) {
           const i = (sy * width + sx) * 4;
-          sum += rgba[i]! * 0.299 + rgba[i + 1]! * 0.587 + rgba[i + 2]! * 0.114;
+          r += rgba[i]!;
+          g += rgba[i + 1]!;
+          b += rgba[i + 2]!;
         }
       }
-      data[y * w + x] = sum / ((y1 - y0) * (x1 - x0));
+      const n = (y1 - y0) * (x1 - x0);
+      r /= n;
+      g /= n;
+      b /= n;
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      // Grey ink is read exactly as before: for a neutral (v, v, v) the
+      // saturated term is v too, so min/max change nothing. Colour ink is
+      // where this earns its keep. A red marker at luma 74 can barely be told
+      // from a 225 whiteboard, but its red channel is 40 of 255 under the
+      // board: on a light board the darkest channel is what a marker leaves
+      // behind, and on a dark board the brightest channel is what chalk
+      // leaves. Taking 60% of that channel gives markers real contrast while
+      // leaving a grey stroke, a shadow or a screen bezel untouched.
+      data[y * w + x] = Math.round(light ? Math.min(luma, 0.4 * luma + 0.6 * Math.min(r, g, b)) : Math.max(luma, 0.4 * luma + 0.6 * Math.max(r, g, b)));
     }
   }
   return { data, width: w, height: h };
@@ -60,7 +90,7 @@ function boardArea(gray: Gray): { colour: number; inside: Uint8Array } {
   for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) if (inMiddle(x, y)) middle.push(data[y * w + x]!);
   middle.sort((a, b) => a - b);
   const colour = middle[middle.length >> 1] ?? 0;
-  const near = Math.max(40, colour * 0.35);
+  const near = Math.max(40, colour * 0.55);
   const like = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) like[i] = Math.abs(data[i]! - colour) < near ? 1 : 0;
 
@@ -94,7 +124,7 @@ function boardArea(gray: Gray): { colour: number; inside: Uint8Array } {
       if (!sharp[i]) stack[top++] = i;
     }
   }
-  const low = colour * 0.4;
+  const low = colour * 0.22;
   const high = colour * 2.5;
   while (top) {
     const i = stack[--top]!;
@@ -151,7 +181,7 @@ function strongest(counts: Uint32Array, rank: number) {
   return 0;
 }
 
-export function inkMask(gray: Gray, contrast = 12): Mask & { strength: Uint8Array } {
+export function inkMask(gray: Gray, contrast?: number): Mask & { strength: Uint8Array } {
   const { data, width: w, height: h } = gray;
   const { colour, inside } = boardArea(gray);
   // Running sums of the board's pixels and of their count, so each pixel is
@@ -239,11 +269,42 @@ export function inkMask(gray: Gray, contrast = 12): Mask & { strength: Uint8Arra
       darker[i] = darker[i]! - (sum / count - shading[i]!);
     }
   }
+  // How much the board itself moves, pixel to pixel, once shading is taken
+  // out: on a clean whiteboard 75% of it barely changes, while a phone photo
+  // with grain or glare ripples lifts that floor. One fixed threshold cannot
+  // serve both: 12 loses a faint 11-level thin marker on the clean board, and
+  // the same 12 turns a grainy photo's background into ink that fragments
+  // strokes. Only the default is adaptive; a caller that passes a contrast
+  // gets exactly what it asks for.
+  const effectiveContrast = contrast ?? (() => {
+    const hist = new Uint32Array(256);
+    let insideCount = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      const above = darkInk ? darker[i]! : -darker[i]!;
+      hist[Math.max(0, Math.min(255, Math.floor(above)))]! += 1;
+      insideCount++;
+    }
+    let noise75 = 0;
+    if (insideCount) {
+      const target = Math.ceil(insideCount * 0.75);
+      for (let v = 0, seen = 0; v < 256; v++) {
+        seen += hist[v]!;
+        if (seen >= target) {
+          noise75 = v;
+          break;
+        }
+      }
+    }
+    // At least three quarters of a valid board is background, so its 75th
+    // percentile is the board's own noise, never its ink.
+    return noise75 <= 2 ? 9 : noise75 >= 4 ? Math.min(24, Math.max(12, Math.round(noise75 * 2.6))) : 12;
+  })();
   const out = new Uint8Array(w * h);
   const strength = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) {
     const above = darkInk ? darker[i]! : -darker[i]!;
-    out[i] = above > contrast ? 1 : 0;
+    out[i] = above > effectiveContrast ? 1 : 0;
     strength[i] = Math.max(0, Math.min(255, above));
   }
   return { data: out, width: w, height: h, strength };
@@ -363,12 +424,18 @@ function straightLines(mask: Mask, horizontal: boolean): { segments: Segment[]; 
   const across = horizontal ? h : w;
   const shortSide = Math.min(w, h);
   const thick = pass(mask.data, w, h, 3, !horizontal, false);
+  // A dry-erase pen skips 1-4 px along a stroke, and those skips used to
+  // pull the opening apart: the erosion step of the opening walks the whole
+  // 2 * half + 1 px around a skip, so a line could lose a chunk far wider
+  // than the skip itself. Close the skip along the line first (dilate then
+  // erode, which keeps the line's ends), so the opening sees one solid run.
+  const bridged = pass(pass(thick, w, h, 2, horizontal, false), w, h, 2, horizontal, true);
   const half = Math.max(4, Math.round(shortSide * 0.025));
-  const opened = pass(pass(thick, w, h, half, horizontal, true), w, h, half, horizontal, false);
+  const opened = pass(pass(bridged, w, h, half, horizontal, true), w, h, half, horizontal, false);
   const kept = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) kept[i] = opened[i]! & mask.data[i]!;
 
-  const minLength = Math.min(along * 0.2, shortSide * 0.28);
+  const minLength = Math.min(along * 0.12, shortSide * 0.28);
   const segments: Segment[] = [];
   const pixels = new Uint8Array(w * h);
   for (const c of components({ data: kept, width: w, height: h })) {
@@ -403,9 +470,33 @@ function straightLines(mask: Mask, horizontal: boolean): { segments: Segment[]; 
       };
       return { slope, offset, off };
     };
-    // A real straight line: tilted less than about 10 degrees, and every pixel
-    // close to the fitted line. The steep arm of a curve fails one of these.
-    const straight = (f: ReturnType<typeof fit>, list: number[]) => Math.abs(f.slope) <= 0.18 && Math.max(...list.map(f.off)) <= Math.max(4, length * 0.025);
+    // A real straight line: tilted less than about 12.4 degrees (0.22, set by
+    // the 3 px thickening over the half = 15 opening, and a phone held at an
+    // angle), and every pixel close to the fitted line. The steep arm of a
+    // curve fails one of these. Past 0.18 the line must also stop at both of
+    // its ends: a curve is straight for a stretch (a steep parabola's arm, the
+    // flat tails of y = 1/x), but its ink carries on bending away just past
+    // that stretch, while a real axis or its pen lift ends there.
+    const straight = (f: ReturnType<typeof fit>, list: number[]) => {
+      const tilt = Math.abs(f.slope);
+      if (tilt > 0.22) return false;
+      const corridor = Math.max(4, length * 0.025);
+      if (Math.max(...list.map(f.off)) > corridor) return false;
+      if (tilt <= 0.18) return true;
+      const us = list.map((i) => (horizontal ? i % w : Math.floor(i / w)));
+      const reach = Math.max(6, Math.round(along * 0.04));
+      for (const [end, dir] of [[Math.min(...us), -1], [Math.max(...us), 1]] as const) {
+        for (let d = 1; d <= reach; d++) {
+          const u = end + dir * d;
+          if (u < 0 || u >= along) continue;
+          for (let v = 0; v < across; v++) {
+            const i = horizontal ? v * w + u : u * w + v;
+            if (mask.data[i] && f.off(i) > corridor) return false;
+          }
+        }
+      }
+      return true;
+    };
     const all = fit(c.pixels);
     let line = c.pixels;
     let found = all;
@@ -430,6 +521,29 @@ function straightLines(mask: Mask, horizontal: boolean): { segments: Segment[]; 
       if ((sigBranches.length !== 1 && !allTickStubs) || near.length < c.pixels.length * 0.65 || steps < (length + 1) * 0.85 || !straight(refit, near)) continue;
       line = near;
       found = refit;
+    }
+    // A short run is not a line just because it is level: the top of a curve is
+    // level too (seen on a hand-drawn parabola's peak), and the ink just past
+    // such a run's ends bends away from it. Runs the old threshold already
+    // allowed keep their place; a shorter run is only a line when its ink
+    // carries on along the line or stops there.
+    if (length < Math.min(along * 0.2, shortSide * 0.28)) {
+      const reach = Math.max(6, Math.round(along * 0.04));
+      const corridor = Math.max(4, length * 0.025);
+      const from = horizontal ? c.x0 : c.y0;
+      const to = horizontal ? c.x1 : c.y1;
+      if ([from, to].some((end) => {
+        for (let d = 1; d <= reach; d++) {
+          const u = end + (end === from ? -d : d);
+          if (u < 0 || u >= along) return false;
+          for (let v = 0; v < across; v++) {
+            const i = horizontal ? v * w + u : u * w + v;
+            if (mask.data[i] && all.off(i) > corridor) return true;
+          }
+        }
+        return false;
+      }))
+        continue;
     }
     const { slope, offset } = found;
     for (const i of line) pixels[i] = 1;
@@ -509,6 +623,122 @@ function leaningLine(mask: Mask, horizontal: boolean, axis: Segment, diagonal: n
     return { segment: { a, b: end }, pixels };
   }
   return null;
+}
+
+// A pen lift cuts one straight line into two segments (seen on a phone photo:
+// the x axis stopped for 6 px under the hand's shadow). Two segments are one
+// line when they lean the same way, sit on the same line, and leave only a
+// pen-lift gap between them, and when the merged line still holds the ink both
+// halves run through and reaches real ink at both of its ends. Two unrelated
+// lines that merely meet at a corner fail the lean test.
+function mergeCollinear(mask: Mask, segments: Segment[], horizontal: boolean, diagonal: number): Segment[] {
+  if (segments.length < 2) return segments;
+  const { data, width: w, height: h } = mask;
+  // (along, across) turns both orientations into near-level lines.
+  const along = (x: number, y: number) => (horizontal ? x : y);
+  const across = (x: number, y: number) => (horizontal ? y : x);
+  const offset = Math.max(4, diagonal * 0.008); // perpendicular gap between the lines
+  const gapLimit = diagonal * 0.025; // a pen lift, not a break
+  const maxStray = Math.max(4, diagonal * 0.01); // ink the merged line must hold
+  type Line = { slope: number; base: number; lo: number; hi: number; pixels: number[] };
+  // A least-squares line through the ink a segment runs along, with the ink's
+  // span, so a merge can be judged on pixels rather than on fitted ends alone.
+  const fit = (pixels: number[], slope: number, base: number): Line => {
+    let n = 0;
+    let su = 0;
+    let sv = 0;
+    let suu = 0;
+    let suv = 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const i of pixels) {
+      const x = i % w;
+      const y = (i - x) / w;
+      const u = along(x, y);
+      const v = across(x, y);
+      n++;
+      su += u;
+      sv += v;
+      suu += u * u;
+      suv += u * v;
+      if (u < lo) lo = u;
+      if (u > hi) hi = u;
+    }
+    const denom = n * suu - su * su;
+    const ok = n > 8 && denom !== 0;
+    return {
+      slope: ok ? (n * suv - su * sv) / denom : slope,
+      base: ok ? (sv - ((n * suv - su * sv) / denom) * su) / n : base,
+      lo: n ? lo : 0,
+      hi: n ? hi : 0,
+      pixels,
+    };
+  };
+  const onLine = (l: Line, u: number) => l.slope * u + l.base;
+  // The ink within 3.5 px of a segment, drawn from a band around it only.
+  const read = (s: Segment): Line => {
+    const ua = along(s.a.x, s.a.y);
+    const ub = along(s.b.x, s.b.y);
+    const va = across(s.a.x, s.a.y);
+    const vb = across(s.b.x, s.b.y);
+    const slope = ua === ub ? 0 : (vb - va) / (ub - ua);
+    const base = va - slope * ua;
+    const lo = Math.min(ua, ub);
+    const hi = Math.max(ua, ub);
+    const pixels: number[] = [];
+    for (let u = Math.max(0, Math.floor(lo) - 1); u <= Math.min((horizontal ? w : h) - 1, Math.ceil(hi) + 1); u++)
+      for (let v = Math.floor(base + slope * u - 20); v <= Math.ceil(base + slope * u + 20); v++) {
+        if (v < 0 || v >= (horizontal ? h : w)) continue;
+        const i = horizontal ? v * w + u : u * w + v;
+        if (data[i] && Math.abs(v - (slope * u + base)) <= 3.5) pixels.push(i);
+      }
+    return fit(pixels, slope, base);
+  };
+  // One line, or null if the two segments are not halves of the same line.
+  const join = (p: Line, q: Line): Line | null => {
+    if (!(Math.abs(Math.atan(p.slope) - Math.atan(q.slope)) < Math.PI / 12)) return null;
+    // Each half's middle sits on the other's line: the same line, not two
+    // lines that merely meet.
+    for (const [a, b] of [[p, q], [q, p]] as const) {
+      const u = (a.lo + a.hi) / 2;
+      if (Math.abs(onLine(b, u) - onLine(a, u)) > offset) return null;
+    }
+    if (Math.max(q.lo - p.hi, p.lo - q.hi, 0) > gapLimit) return null;
+    const both = fit([...p.pixels, ...q.pixels], (p.slope + q.slope) / 2, (p.base + q.base) / 2);
+    // Every pixel of both halves must sit on the merged line, and its ends must
+    // reach their ink: a merged axis cannot run on past where the pen lifted.
+    for (const i of both.pixels) {
+      const x = i % w;
+      const u = along(x, (i - x) / w);
+      if (Math.abs(across(x, (i - x) / w) - onLine(both, u)) > maxStray) return null;
+    }
+    for (const end of [both.lo, both.hi]) {
+      const reached = both.pixels.some((i) => {
+        const x = i % w;
+        const y = (i - x) / w;
+        const u = along(x, y);
+        return Math.abs(u - end) <= 2 && Math.abs(across(x, y) - onLine(both, u)) <= maxStray;
+      });
+      if (!reached) return null;
+    }
+    return both;
+  };
+  const out = segments.map(read);
+  for (;;) {
+    let best: { i: number; j: number; line: Line; gap: number } | null = null;
+    for (let i = 0; i < out.length; i++)
+      for (let j = i + 1; j < out.length; j++) {
+        const line = join(out[i]!, out[j]!);
+        if (!line) continue;
+        const gap = Math.max(out[j]!.lo - out[i]!.hi, out[i]!.lo - out[j]!.hi, 0);
+        if (!best || gap < best.gap) best = { i, j, line, gap };
+      }
+    if (!best) break;
+    out[best.i] = best.line;
+    out.splice(best.j, 1);
+  }
+  const point = (u: number, l: Line): Point => (horizontal ? { x: u, y: onLine(l, u) } : { x: onLine(l, u), y: u });
+  return out.map((l) => ({ a: point(l.lo, l), b: point(l.hi, l) }));
 }
 
 // Whether segments ab and cd cross.
@@ -809,7 +1039,22 @@ function smoothPts(points: Point[], iterations = 2): Point[] {
 
 function findCurveMarkers(pixels: number[], stroke: Stroke, w: number, diagonal: number): Point[] {
   if (stroke.straight || stroke.points.length < 4 || pixels.length < 20) return [];
-  const pts = smoothPts(stroke.points, 2);
+  let pts = smoothPts(stroke.points, 2);
+  // A marker drawn on the curve's end (a project's foot) pulls the traced
+  // centre line into its arms, so the last bit of the trace leaves the curve
+  // (seen on a hand-drawn parabola's feet, marked with an X). Judge the arms
+  // against the curve itself by trimming the trace's overshoot at both ends.
+  const reach = Math.max(6, diagonal * 0.015);
+  const step = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
+  let span = 0;
+  for (let i = 1; i < pts.length; i++) span += step(pts[i - 1]!, pts[i]!);
+  if (span > 3 * reach) {
+    let from = 0;
+    for (let length = 0; from < pts.length - 4 && length < reach; from++) length += step(pts[from]!, pts[from + 1]!);
+    let to = pts.length - 1;
+    for (let length = 0; to > from + 3 && length < reach; to--) length += step(pts[to - 1]!, pts[to]!);
+    if (to - from >= 3) pts = pts.slice(from, to + 1);
+  }
   const cumLen = [0];
   for (let i = 1; i < pts.length; i++) {
     cumLen.push(cumLen[i - 1]! + Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y));
@@ -817,7 +1062,7 @@ function findCurveMarkers(pixels: number[], stroke: Stroke, w: number, diagonal:
   const totalLen = cumLen.at(-1)!;
   if (totalLen < diagonal * 0.08) return [];
 
-  const samples: { along: number; signed: number }[] = [];
+  const samples: { along: number; signed: number; x: number; y: number }[] = [];
   const absDists: number[] = [];
   for (const i of pixels) {
     const px = i % w;
@@ -844,7 +1089,7 @@ function findCurveMarkers(pixels: number[], stroke: Stroke, w: number, diagonal:
         bestAlong = cumLen[s - 1]! + t * len;
       }
     }
-    samples.push({ along: bestAlong, signed: bestSigned });
+    samples.push({ along: bestAlong, signed: bestSigned, x: px, y: py });
     absDists.push(bestD);
   }
   absDists.sort((a, b) => a - b);
@@ -858,23 +1103,12 @@ function findCurveMarkers(pixels: number[], stroke: Stroke, w: number, diagonal:
 
   const clusterGap = Math.max(10, diagonal * 0.035);
   const maxSpan = Math.max(24, diagonal * 0.085);
-  const clusters: { along: number; signed: number }[][] = [];
+  const clusters: { along: number; signed: number; x: number; y: number }[][] = [];
   for (const a of arms) {
     const last = clusters.at(-1);
     if (last && a.along - last.at(-1)!.along <= clusterGap) last.push(a);
     else clusters.push([a]);
   }
-
-  const pointAt = (along: number): Point => {
-    for (let s = 1; s < pts.length; s++) {
-      if (along <= cumLen[s]! || s === pts.length - 1) {
-        const segLen = cumLen[s]! - cumLen[s - 1]! || 1;
-        const t = Math.max(0, Math.min(1, (along - cumLen[s - 1]!) / segLen));
-        return { x: pts[s - 1]!.x + (pts[s]!.x - pts[s - 1]!.x) * t, y: pts[s - 1]!.y + (pts[s]!.y - pts[s - 1]!.y) * t };
-      }
-    }
-    return pts[0]!;
-  };
 
   const out: Point[] = [];
   for (const cl of clusters) {
@@ -884,9 +1118,7 @@ function findCurveMarkers(pixels: number[], stroke: Stroke, w: number, diagonal:
     let negCount = 0;
     let maxPos = 0;
     let maxNeg = 0;
-    let sumAlong = 0;
     for (const s of cl) {
-      sumAlong += s.along;
       if (s.signed > 0) {
         posCount++;
         if (s.signed > maxPos) maxPos = s.signed;
@@ -896,7 +1128,12 @@ function findCurveMarkers(pixels: number[], stroke: Stroke, w: number, diagonal:
       }
     }
     if (posCount >= 3 && negCount >= 3 && maxPos >= tipThresh && maxNeg >= tipThresh) {
-      out.push(pointAt(sumAlong / cl.length));
+      // The marker is where its ink is: the arms' centre, not the traced line,
+      // which runs to the edge of the arms at a curve's end.
+      out.push({
+        x: cl.reduce((sum, s) => sum + s.x, 0) / cl.length,
+        y: cl.reduce((sum, s) => sum + s.y, 0) / cl.length,
+      });
     }
   }
   return out;
@@ -982,11 +1219,25 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
   const { width: w, height: h } = gray;
   const diagonal = Math.hypot(w, h);
   const mask = inkMask(gray);
+  // The ink as it was before any box was erased, for the passes that must see
+  // what the reader boxed (a cross marker is ink, even when read as a letter).
+  const before = mask.data.slice();
   // A long line running through a text box is not writing: the reader can box
   // the tick marks on an axis, and the box covers the axis too (seen on a
   // tester's phone: a graph lost its x axis). Only the writing is erased.
   const through = textRects.length ? [straightLines(mask, true).pixels, straightLines(mask, false).pixels] : [];
   eraseRects(mask, textRects, 2);
+  // An OCR box can name a mark drawn on a curve, not just a letter: PP-OCRv6
+  // reads a cross marker on a parabola as "X" and boxes it, which would cut the
+  // curve and delete the marker. A box only owns ink it fully contains, so put
+  // back every ink piece that reaches outside its box.
+  for (const c of textRects.length ? components({ data: before, width: w, height: h }) : []) {
+    const boxed = textRects.some(
+      (r) => c.x0 >= r.x - 2 && c.x1 <= r.x + r.w + 2 && c.y0 >= r.y - 2 && c.y1 <= r.y + r.h + 2,
+    );
+    if (boxed) continue;
+    for (const i of c.pixels) if (before[i]) mask.data[i] = 1;
+  }
   for (const line of through) for (let i = 0; i < line.length; i++) if (line[i]) mask.data[i] = 1;
 
   const contrastOf = (c: Component) => c.pixels.reduce((sum, i) => sum + mask.strength[i]!, 0) / c.pixels.length;
@@ -1060,6 +1311,11 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
     missing.segments.push(line.segment);
     for (const i of line.pixels) missing.pixels[i] = 1;
   }
+  // A pen lift (or a shadow dimming one side) cuts an axis into pieces that
+  // still lie on one line. Join them before the curve pieces are joined, so a
+  // curve ending near the axis is judged against the whole axis.
+  const horizontalSegments = mergeCollinear(mask, horizontal.segments, true, diagonal);
+  const verticalSegments = mergeCollinear(mask, vertical.segments, false, diagonal);
   const taken = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) taken[i] = horizontal.pixels[i]! | vertical.pixels[i]!;
   const around = pass(pass(taken, w, h, 3, true, false), w, h, 3, false, false);
@@ -1087,13 +1343,87 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
     const stroke = centreLine(c, w, diagonal * 0.02);
     strokes.push({ ...stroke, pixels: c.pixels });
   }
-  const joined = joinPieces(strokes, [...horizontal.segments, ...vertical.segments], diagonal * 0.1, diagonal * 0.03, textRects);
+  const joined = joinPieces(strokes, [...horizontalSegments, ...verticalSegments], diagonal * 0.1, diagonal * 0.03, textRects);
+  // A cross marker's arms stick out of the curve, and an OCR box or the 3 px
+  // band kept clear around an axis can clip them. Read markers from the ink
+  // around the traced curve too, but never from straight-line pixels: a curve
+  // meeting an axis crosses it without being marked.
+  const band = Math.max(8, Math.round(diagonal * 0.02));
+  // A text box that could hold a cross marker is compact and roughly square
+  // (PP-OCR boxes an "X" as a letter). A digit's or a word's box is narrower or
+  // wider, and its ink is not the curve's: including it inflated the median
+  // half-width below, and a fat baseline swallowed small X markers.
+  const markerSide = diagonal * 0.05;
+  const markerRects = textRects.filter((r) => {
+    const long = Math.max(r.w, r.h);
+    return long > 0 && long <= markerSide && Math.min(r.w, r.h) >= long * 0.45;
+  });
+  const labelRects = textRects.filter((r) => !markerRects.includes(r));
+  const inLabel = (x: number, y: number) => labelRects.some((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  const nearCurve = (s: Stroke): number[] => {
+    // Only the stroke's own box, grown by the marker band, can hold its ink. A
+    // whole-frame mask and a w*h scan for every curve stroke was a large
+    // allocation and a full-page pass; walk the box and test the polyline.
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const p of s.points) {
+      if (p.x < x0) x0 = p.x;
+      if (p.x > x1) x1 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.y > y1) y1 = p.y;
+    }
+    if (!s.points.length) return [];
+    x0 = Math.max(0, Math.floor(x0 - band));
+    y0 = Math.max(0, Math.floor(y0 - band));
+    x1 = Math.min(w - 1, Math.ceil(x1 + band));
+    y1 = Math.min(h - 1, Math.ceil(y1 + band));
+    // The drawn curve as segments, each with the band's own bounding box, so a
+    // pixel far from one segment is skipped without a distance calculation.
+    const bandSq = band * band;
+    const segments: { a: Point; dx: number; dy: number; lenSq: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+    for (let k = 1; k < s.points.length; k++) {
+      const a = s.points[k - 1]!;
+      const b = s.points[k]!;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      segments.push({
+        a,
+        dx,
+        dy,
+        lenSq: dx * dx + dy * dy,
+        x0: Math.min(a.x, b.x) - band,
+        y0: Math.min(a.y, b.y) - band,
+        x1: Math.max(a.x, b.x) + band,
+        y1: Math.max(a.y, b.y) + band,
+      });
+    }
+    const near: number[] = [];
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const i = y * w + x;
+        if (!before[i] || taken[i] || inLabel(x, y)) continue;
+        for (const seg of segments) {
+          if (x < seg.x0 || x > seg.x1 || y < seg.y0 || y > seg.y1) continue;
+          const t = seg.lenSq ? Math.max(0, Math.min(1, ((x - seg.a.x) * seg.dx + (y - seg.a.y) * seg.dy) / seg.lenSq)) : 0;
+          const rx = x - seg.a.x - t * seg.dx;
+          const ry = y - seg.a.y - t * seg.dy;
+          if (rx * rx + ry * ry <= bandSq) {
+            near.push(i);
+            break;
+          }
+        }
+      }
+    }
+    return near;
+  };
   // Detect X markers AFTER joining curve pieces so a peak split by a pen lift
   // still gets a unified, smooth centerline and median thickness baseline.
   const markers: Point[] = [];
   for (const s of joined) {
-    if (!s.straight && s.pixels?.length) {
-      markers.push(...findCurveMarkers(s.pixels, s, w, diagonal));
+    if (!s.straight && s.points.length >= 4) {
+      markers.push(...findCurveMarkers(nearCurve(s), s, w, diagonal));
     }
   }
   // A curve that closes on itself once rejoined is a shape the axes cut
@@ -1118,5 +1448,5 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
     return false;
   });
   const cleanOpen: Stroke[] = open.map(({ points, straight }) => ({ points, straight }));
-  return { width: w, height: h, horizontal: horizontal.segments, vertical: vertical.segments, strokes: cleanOpen, shapes, markers };
+  return { width: w, height: h, horizontal: horizontalSegments, vertical: verticalSegments, strokes: cleanOpen, shapes, markers };
 }

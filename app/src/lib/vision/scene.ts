@@ -1,7 +1,7 @@
 // Turns found ink and read text into a Board with fixed rules, no AI.
 // Output coordinates are 0-1000 of the image, like the web prototype.
 
-import { boardCoordinate, formatCoordinate, formatNumberId, type AxisScale, type AxisTick, type Board, type BoardAnalysis, type BoardCalibration, type BoardLabel, type BoardLine, type BoardMark, type Point } from "../board";
+import { boardCoordinate, formatCoordinate, formatNumberId, STEM_KIND_CATEGORY, STEM_KIND_LABEL, STEM_KIND_SPOKEN, type AxisScale, type AxisTick, type Board, type BoardAnalysis, type BoardCalibration, type BoardKind, type BoardLabel, type BoardLine, type BoardMark, type Point } from "../board";
 import { analyzeGeneralBoard, analyzeGraph, FORMULA_RE, pointPhase, smoothPolyline, type PlottedInput } from "./interpret";
 import { components, inkMask, type Gray, type Ink, type Rect, type Segment } from "./ink";
 
@@ -662,10 +662,14 @@ function readingOrder(list: Text[]): Text[] {
 
 const tidy = (text: string) => text.trim().replace(/\s+/g, " ");
 const isShortName = (text: string) => /^[\p{L}\p{N}]{1,3}$/u.test(text) && text.length <= 3;
-const isCrossMarker = (text: string) => /^[xX×+*]$/.test(text.trim());
+// A marker is an X, not a name: the reader wraps it in stray punctuation
+// ("x."), or glues a digit to it ("4x"). The glued digit only counts as a
+// marker right on the stroke (see buildBoard), so a scale label stays a label.
+const isCrossMarker = (text: string) => /^[.,;:]?[xX×+*][.,;:]?$/.test(text.trim());
+const MIXED_CROSS = /^\d+[.,;:]?[xX×+*]$|^[xX×+*][.,;:]?\d+$/;
 
 export type VlmHints = {
-  kind?: "graph" | "3d_solid" | "2d_geometry" | "flowchart" | "circuit" | "formula" | "diagram";
+  kind?: BoardKind;
   title?: string;
   subject?: string;
   xName?: string | null;
@@ -676,6 +680,58 @@ export type VlmHints = {
 
 const DECIMAL_LOOKALIKE = /^[oO0][.,]?[fFsSbB5lI12]$/;
 
+// Cues written beside a drawing decide its General-STEM kind offline: the words
+// and units a student puts on a circuit, a solid, or a measured shape.
+const CIRCUIT_WORD_RE = /\b(?:rangkaian|resistor|lampu|saklar|baterai|kapasitor|induktor|seri|paralel|ohm|volt|ampere)\b/i;
+const CIRCUIT_SYMBOL_RE = /Ω/;
+const CIRCUIT_ASSIGN_RE = /\b[VRI]\s*=\s*\d+(?:[.,]\d+)?\s*(?:V|A|Ω|ohm|mA|kΩ)\b/i;
+const CIRCUIT_READING_RE = /\b\d+(?:[.,]\d+)?\s*(?:V|A|Ω|kΩ|mA|ohm|volt|ampere)\b/i;
+const GEOMETRY_CUE_RE = /\b(?:cm|mm|km|luas|keliling|alas|tinggi|jari-jari|diameter|sisi|sudut|hipotenusa|segitiga|persegi|lingkaran|trapesium|jajar genjang|belah ketupat|layang-layang)\b|[°]/i;
+const SOLID_CUE_RE = /\b(?:kubus|balok|prisma|limas|tabung|kerucut|bola|volume|luas permukaan|rusuk)\b/i;
+
+// A link that runs on the diagonal: the cue that a drawing hints at a solid.
+function isOblique(from: Point, to: Point): boolean {
+  const len = Math.hypot(to.x - from.x, to.y - from.y);
+  return len > 0 && Math.abs(to.x - from.x) > len * 0.2 && Math.abs(to.y - from.y) > len * 0.2;
+}
+
+// The kind of a board read without a model: ink and words together, in the
+// order a student would recognise them.
+function offlineKind(input: {
+  axes: boolean;
+  shapes: { name: string }[];
+  links: number;
+  curves: number;
+  oblique: number;
+  straight: number;
+  readable: string[];
+  formula: boolean;
+}): BoardKind {
+  if (input.axes) return "graph";
+  const text = input.readable.join(" ");
+  const names = input.shapes.map((s) => s.name);
+  const some = (test: (name: string) => boolean) => names.some(test);
+  const circuit =
+    CIRCUIT_WORD_RE.test(text) ||
+    CIRCUIT_SYMBOL_RE.test(text) ||
+    CIRCUIT_ASSIGN_RE.test(text) ||
+    (CIRCUIT_READING_RE.test(text) && names.length + input.links >= 2);
+  if (circuit) return "circuit";
+  const hasRect = some((n) => n.startsWith("persegi"));
+  const hasTriangle = some((n) => n.startsWith("segitiga"));
+  const hasEllipse = some((n) => n === "elips");
+  const hasCircle = some((n) => n === "lingkaran");
+  const solid =
+    SOLID_CUE_RE.test(text) ||
+    (names.length >= 1 &&
+      ((hasRect && input.oblique >= 2) || (hasEllipse && input.oblique >= 2) || (hasCircle && hasEllipse) || (hasTriangle && input.oblique >= 2)));
+  if (solid) return "3d_solid";
+  if (names.length >= 1 && GEOMETRY_CUE_RE.test(text)) return "2d_geometry";
+  if (!names.length && !input.curves && input.straight <= 3 && input.formula) return "formula";
+  if (names.length >= 2) return "flowchart";
+  return "diagram";
+}
+
 export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board {
   const { width: w, height: h } = ink;
   const diagonal = Math.hypot(w, h);
@@ -683,6 +739,9 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
   const ny = (y: number) => Math.round((y / h) * 1000);
   const np = (p: Point) => ({ x: nx(p.x), y: ny(p.y) });
   const box = (r: Rect) => ({ x: nx(r.x + r.w / 2), y: ny(r.y + r.h / 2), w: nx(r.w), h: ny(r.h) });
+
+  const heading = (from: Point, to: Point) => Math.atan2(to.y - from.y, to.x - from.x);
+  const bend = (a: number, b: number) => Math.abs(((a - b + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
 
   // Axes: the horizontal and vertical pair that meet, at a corner (an L) or
   // crossing (a +, origin in the middle), preferring the pair whose shorter
@@ -705,6 +764,95 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
         axesScore = score;
       }
     }
+  }
+
+  // A boxy drawing's wires meet at right angles and can pass for a pair of axes.
+  // They are axes only when the page also carries a traced curve or a numeric
+  // scale; otherwise the pair is two ordinary links (a circuit loop, a diagram).
+  if (axes) {
+    const reach = diagonal * SCALE_REACH;
+    const curved = ink.strokes.filter((s) => !s.straight).length;
+    const tokens = (scaleOf(axes.x, texts, reach)?.numbers.length ?? 0) + (scaleOf(axes.y, texts, reach)?.numbers.length ?? 0);
+    const cue = texts.some((t) => t.confidence >= SURE && (CIRCUIT_WORD_RE.test(t.text) || CIRCUIT_SYMBOL_RE.test(t.text) || CIRCUIT_ASSIGN_RE.test(t.text)));
+    if (!curved && !tokens && (ink.shapes.length >= 2 || cue)) axes = null;
+  }
+
+  // A hand lifts before an axis's far end, leaving a collinear stub a little
+  // on: it is the same shaft, so the axis runs to the outermost end and the
+  // stub is not read as a line of its own.
+  const joined = new Set<Segment>();
+  if (axes) {
+    const slack = Math.max(4, diagonal * 0.008);
+    // A stub belongs to this shaft only when it starts near where the shaft
+    // already reaches. Collinear ink on the far side of the board is a different
+    // line, not a continuation, so it must not stretch the axis across the page.
+    const maxAlongGap = diagonal * 0.12;
+    const alongAxis = (main: Segment, pool: Segment[]): Segment => {
+      const len = length(main) || 1;
+      const ux = (main.b.x - main.a.x) / len;
+      const uy = (main.b.y - main.a.y) / len;
+      const dir = Math.atan2(uy, ux);
+      const along = (p: Point) => (p.x - main.a.x) * ux + (p.y - main.a.y) * uy;
+      const across = (p: Point) => Math.abs(-(p.x - main.a.x) * uy + (p.y - main.a.y) * ux);
+      let low = 0;
+      let high = len;
+      const merged: Segment[] = [];
+      for (const s of pool) {
+        if (s === main) continue;
+        const other = length(s) || 1;
+        if (across(s.a) > slack || across(s.b) > slack) continue;
+        if (bend(dir, Math.atan2((s.b.y - s.a.y) / other, (s.b.x - s.a.x) / other)) >= Math.PI / 36) continue;
+        const sLow = Math.min(along(s.a), along(s.b));
+        const sHigh = Math.max(along(s.a), along(s.b));
+        if (sHigh < low - maxAlongGap || sLow > high + maxAlongGap) continue;
+        merged.push(s);
+        low = Math.min(low, sLow);
+        high = Math.max(high, sHigh);
+      }
+      if (!merged.length) return main;
+      joined.add(main);
+      merged.forEach((s) => joined.add(s));
+      return {
+        a: { x: main.a.x + ux * low, y: main.a.y + uy * low },
+        b: { x: main.a.x + ux * high, y: main.a.y + uy * high },
+      };
+    };
+    axes = { x: alongAxis(axes.x, ink.horizontal), y: alongAxis(axes.y, ink.vertical) };
+  }
+
+  // A hand stops a shaft at its last tick and writes the next number past the
+  // end of the line. A number in the shaft's own row that projects just past an
+  // end, within 0.16 of the diagonal, lengthens the shaft to it, so no tick is
+  // left floating past the axis; a number further off pulls nothing.
+  if (axes) {
+    const reach = diagonal * SCALE_REACH;
+    const stretch = diagonal * 0.16;
+    const middle = (values: number[]) => values.sort((p, q) => p - q)[values.length >> 1]!;
+    const byTicks = (axis: Segment): Segment => {
+      const len = length(axis) || 1;
+      const ux = (axis.b.x - axis.a.x) / len;
+      const uy = (axis.b.y - axis.a.y) / len;
+      const along = (p: Point) => (p.x - axis.a.x) * ux + (p.y - axis.a.y) * uy;
+      const across = (p: Point) => -(p.x - axis.a.x) * uy + (p.y - axis.a.y) * ux;
+      // Ticks beside the shaft, and the row of those already on it.
+      const numbers = texts.filter((t) => NUMBER.test(t.text.trim()) && Math.abs(across(centre(t.rect))) <= reach);
+      const onShaft = numbers.filter((t) => along(centre(t.rect)) >= 0 && along(centre(t.rect)) <= len);
+      if (onShaft.length < 2) return axis;
+      const row = middle(onShaft.map((t) => across(centre(t.rect))));
+      const size = middle(onShaft.map((t) => t.rect.h));
+      const ticks = numbers.filter((t) => Math.abs(across(centre(t.rect)) - row) <= size * 1.3);
+      const positions = ticks.map((t) => along(centre(t.rect)));
+      const past = positions.filter((p) => p > len && p - len <= stretch);
+      const before = positions.filter((p) => p < 0 && -p <= stretch);
+      if (!past.length && !before.length) return axis;
+      const close = diagonal * 0.01;
+      const fold = (p: Point): Point => ({ x: Math.min(w, Math.max(0, p.x)), y: Math.min(h, Math.max(0, p.y)) });
+      return {
+        a: before.length ? fold({ x: axis.a.x + ux * (Math.min(...before) - close), y: axis.a.y + uy * (Math.min(...before) - close) }) : axis.a,
+        b: past.length ? fold({ x: axis.b.x + ux * (Math.max(...past) - len + close), y: axis.b.y + uy * (Math.max(...past) - len + close) }) : axis.b,
+      };
+    };
+    axes = { x: byTicks(axes.x), y: byTicks(axes.y) };
   }
 
   const used = new Set<Text>();
@@ -831,8 +979,6 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
   // A nearly flat stretch of a curve can pass for a straight line: the tails of
   // y = 1/x along its asymptote. A line, not an axis, that carries on from a
   // curve's end in the same direction is part of that curve.
-  const heading = (from: Point, to: Point) => Math.atan2(to.y - from.y, to.x - from.x);
-  const bend = (a: number, b: number) => Math.abs(((a - b + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
   const carriesOn = (curve: Point[], line: Segment) => {
     const end = curve.at(-1)!;
     const out = heading(curve.at(-2)!, end);
@@ -841,7 +987,7 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
     const overlapping = dist(end, near) < diagonal * 0.02;
     return dist(end, near) < diagonal * 0.1 && bend(out, heading(near, far)) < Math.PI / 6 && (overlapping || bend(out, heading(end, near)) < Math.PI / 6);
   };
-  const lineSegments = [...ink.horizontal, ...ink.vertical].filter((s) => s !== axes?.x && s !== axes?.y && inGraph([s.a, s.b]));
+  const lineSegments = [...ink.horizontal, ...ink.vertical].filter((s) => s !== axes?.x && s !== axes?.y && !joined.has(s) && inGraph([s.a, s.b]));
   const others = lineSegments.filter((line) => {
     for (const curve of strokes.filter((c) => !c.straight)) {
       if (carriesOn(curve.points, line)) {
@@ -912,6 +1058,22 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
     .forEach((s, i) => {
       lines.push({ id: `s${i + 1}`, label: "Garis", role: "link", points: s.points.map(np), keywords: ["garis"] });
     });
+  // A line drawn with a ruler is one straight stroke, so a linear graph has no
+  // traced curve at all. When the board carries no curve, the non-axis straight
+  // lines are the graph: read them against the scales as y = mx + c.
+  if (!curves.length) {
+    const rulerLines: Point[][] = [];
+    for (const s of others) rulerLines.push([s.a, s.b]);
+    for (const s of strokes.filter((s) => s.straight)) rulerLines.push(s.points);
+    for (const raw of rulerLines) {
+      const pts = raw[0]!.x <= raw.at(-1)!.x ? raw : [...raw].reverse();
+      if (Math.abs(pts.at(-1)!.x - pts[0]!.x) < diagonal * 0.02) continue;
+      const smooth = smoothPolyline(pts, 2);
+      const rise = pts[0]!.y - pts.at(-1)!.y; // positive = rising on the paper
+      const trendText = Math.abs(rise) < h * 0.02 ? "datar" : rise > 0 ? "naik" : "turun";
+      curveInsights.push({ points: smooth, trendText });
+    }
+  }
 
   const marks: BoardMark[] = [];
 
@@ -923,6 +1085,22 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
     }
     const words = inside.map((t) => tidy(t.text)).join(" ");
     if (words) attached.push(words);
+    // A measurement is written beside the side it measures, outside the shape.
+    // Inside text is what the shape says; a nearby short number or label is a
+    // dimension of it, so it belongs to the shape instead of floating free.
+    const edgeGap = (t: Text) => {
+      const c = centre(t.rect);
+      const dx = Math.max(r.x - c.x, 0, c.x - (r.x + r.w));
+      const dy = Math.max(r.y - c.y, 0, c.y - (r.y + r.h));
+      return Math.hypot(dx, dy);
+    };
+    const near = readingOrder(texts).filter(
+      (t) => !used.has(t) && sure(t) && !onScale.has(t) && t.text.trim().length <= 12 && /\d/.test(t.text) && edgeGap(t) <= diagonal * 0.05,
+    );
+    for (const t of near) {
+      used.add(t);
+      attached.push(tidy(t.text));
+    }
     const name = r.name[0]!.toUpperCase() + r.name.slice(1);
     marks.push({
       id: `b${i + 1}`,
@@ -932,11 +1110,17 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
       shape: { name: r.name, outline: r.outline.map(np) },
       ...box(r),
       // "Kotak" is what a lecturer says for any box in a diagram.
-      keywords: [r.name, ...(r.name.startsWith("persegi") ? ["kotak"] : []), ...(r.name === "lingkaran" ? ["bulatan"] : []), ...(words ? [words.toLowerCase()] : [])],
+      keywords: [
+        r.name,
+        ...(r.name.startsWith("persegi") ? ["kotak"] : []),
+        ...(r.name === "lingkaran" ? ["bulatan"] : []),
+        ...(words ? [words.toLowerCase()] : []),
+        ...near.map((t) => tidy(t.text).toLowerCase()),
+      ],
     });
   });
 
-  const curvePoints = curves.map((s) => s.points);
+  const curvePoints = [...curves.map((s) => s.points), ...curveInsights.slice(curves.length).map((c) => c.points)];
   const peakPoints = curveInsights.flatMap((c) => (c.peak ? [c.peak] : []));
   const valleyPoints = curveInsights.flatMap((c) => (c.valley ? [c.valley] : []));
   const said: string[] = [];
@@ -965,8 +1149,12 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
     .forEach((t, i) => {
       const text = tidy(t.text);
       const mid = centre(t.rect);
-      const nearCurve = curvePoints.some((points) => distanceToPolyline(mid, points) < diagonal * 0.06);
-      const crossOnCurve = nearCurve && !onScale.has(t) && isCrossMarker(text);
+      const curveDistance = curvePoints.reduce((best, points) => Math.min(best, distanceToPolyline(mid, points)), Infinity);
+      const nearCurve = curveDistance < diagonal * 0.06;
+      // A digit glued to a cross ("4x") is a marker only when it sits on the
+      // stroke, so a scale label written beside the axis is never swallowed.
+      const onStroke = curveDistance < diagonal * 0.03;
+      const crossOnCurve = !onScale.has(t) && (isCrossMarker(text) ? nearCurve : onStroke && MIXED_CROSS.test(text));
       const point = (sure(t) && isShortName(text) && nearCurve && !onScale.has(t)) || crossOnCurve;
       if (sure(t) && !onScale.has(t) && !crossOnCurve) said.push(text);
 
@@ -1016,7 +1204,7 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
   // Also promote cross ("X") markers detected directly on curves by ink.ts when
   // OCR did not read them (common when an "X" sits right on the curve stroke).
   const detectedMarkers = [...(ink.markers ?? [])]
-    .filter((m) => inGraph([m]) && !pointPlaces.some((p) => dist(p, m) < diagonal * 0.06))
+    .filter((m) => inGraph([m]) && !pointPlaces.some((p) => dist(p, m) < diagonal * 0.03))
     .sort((a, b) => a.x - b.x);
   detectedMarkers.forEach((m, idx) => {
     const snapped = snapToCurve(m);
@@ -1064,8 +1252,21 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
   const readable = [...attached, ...said];
   const straightCount = others.length + strokes.filter((s) => s.straight).length;
   const shapeNames = [...new Set(ink.shapes.map((r) => r.name))];
-  const hasFormulaText = !axes && !ink.shapes.length && !curves.length && !straightCount && readable.some((t) => FORMULA_RE.test(t));
-  const kind: Board["kind"] = axes ? "graph" : ink.shapes.length >= 2 ? "flowchart" : hasFormulaText ? "formula" : "diagram";
+  const hasFormulaText = readable.some((t) => FORMULA_RE.test(t));
+  const kind: BoardKind = offlineKind({
+    axes: Boolean(axes),
+    shapes: ink.shapes,
+    links: lines.filter((line) => line.role === "link").length,
+    curves: curves.length,
+    oblique: strokes.filter((s) => s.straight && s.points.length >= 2 && isOblique(s.points[0]!, s.points.at(-1)!)).length,
+    straight: straightCount,
+    readable,
+    formula: hasFormulaText,
+  });
+  // The model can name a kind the ink alone cannot: a solid drawn as one
+  // square, a circuit drawn as two boxes. It wins, so a circuit never speaks
+  // as a flowchart and a solid never as a flat drawing.
+  const finalKind: BoardKind = vlmHints?.kind ?? kind;
   const parts = [
     axes ? "dua sumbu" : "",
     curves.length ? `${count(curves.length)} kurva` : "",
@@ -1073,42 +1274,27 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
     straightCount ? `${count(straightCount)} garis lurus` : "",
   ].filter(Boolean);
   const title =
-    kind === "graph"
+    finalKind === "graph"
       ? "Grafik"
-      : kind === "flowchart"
-        ? shapeNames.every((n) => n.startsWith("persegi"))
+      : finalKind === "flowchart"
+        ? shapeNames.length && shapeNames.every((n) => n.startsWith("persegi"))
           ? "Diagram dengan kotak"
           : "Diagram dengan bentuk"
-        : kind === "formula"
+        : finalKind === "formula"
           ? "Rumus di papan"
-          : "Gambar di papan";
+          : finalKind === "3d_solid" || finalKind === "2d_geometry" || finalKind === "circuit"
+            ? STEM_KIND_LABEL[finalKind]
+            : "Gambar di papan";
   const found = lines.length + marks.length > 0 || Boolean(vlmHints?.summaryId || vlmHints?.insightsId?.length);
 
   const baseAnalysis: BoardAnalysis | undefined =
-    kind === "graph" && curveInsights.length
+    finalKind === "graph" && curveInsights.length
       ? analyzeGraph({ curves: curveInsights, calibration, plottedPoints, xScaleValues, yScaleValues, np })
       : found
-        ? analyzeGeneralBoard({ kind, lines, marks, readableTexts: readable })
+        ? analyzeGeneralBoard({ kind: finalKind, lines, marks, readableTexts: readable })
         : undefined;
 
-  const vlmCategoryMap: Record<NonNullable<VlmHints["kind"]>, BoardAnalysis["category"]> = {
-    graph: "graph",
-    "3d_solid": "geometry",
-    "2d_geometry": "geometry",
-    flowchart: "flowchart",
-    circuit: "diagram",
-    formula: "formula",
-    diagram: "diagram",
-  };
   const finalTitle = vlmHints?.title?.trim() || title;
-  const finalKind: Board["kind"] =
-    vlmHints?.kind === "formula"
-      ? "formula"
-      : vlmHints?.kind === "flowchart"
-        ? "flowchart"
-        : vlmHints?.kind === "graph"
-          ? "graph"
-          : kind;
 
   const vlmLines = [
     ...(vlmHints?.summaryId ? [vlmHints.summaryId] : []),
@@ -1119,7 +1305,7 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
   const analysis: BoardAnalysis | undefined = baseAnalysis
     ? {
         ...baseAnalysis,
-        ...(vlmHints?.kind ? { category: vlmCategoryMap[vlmHints.kind] } : {}),
+        ...(vlmHints?.kind ? { category: STEM_KIND_CATEGORY[vlmHints.kind] } : {}),
         ...(vlmShape ? { shape: vlmShape } : {}),
         ...(vlmLines.length
           ? {
@@ -1130,7 +1316,7 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
       }
     : vlmLines.length || vlmShape
       ? {
-          category: vlmHints?.kind ? vlmCategoryMap[vlmHints.kind] : "diagram",
+          category: vlmHints?.kind ? STEM_KIND_CATEGORY[vlmHints.kind] : "diagram",
           shape: vlmShape || finalTitle,
           trend: "umum",
           segments: [],
@@ -1147,13 +1333,21 @@ export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints): Board 
         ? analysis.spoken
         : interpretations.join(" ");
 
+  // A title the model chose is said with the kind it stands for ("Kubus 3D
+  // (bangun ruang tiga dimensi)"), but a title already naming its kind is not
+  // repeated ("Grafik", not "Grafik (grafik dengan sumbu)").
+  const titleLead =
+    vlmHints?.kind && finalTitle !== STEM_KIND_LABEL[finalKind]
+      ? `${finalTitle} (${STEM_KIND_SPOKEN[finalKind]}).`
+      : `${finalTitle}.`;
+
   return {
     found,
     hint: found ? "" : "Tidak ada gambar yang terbaca. Dekatkan atau luruskan ponsel ke papan.",
     kind: finalKind,
     title: finalTitle,
     summary: found
-      ? `${finalTitle}. ${parts.length ? `Ada ${parts.join(", ")}.` : ""} ${interpretationText} ${scales.join(" ")} ${readable.length ? `Tulisan terbaca: ${readable.slice(0, 8).join(", ")}.` : scales.length ? "" : "Tidak ada tulisan yang terbaca."}`.replace(/\s+/g, " ").trim()
+      ? `${titleLead} ${parts.length ? `Ada ${parts.join(", ")}.` : ""} ${interpretationText} ${scales.join(" ")} ${readable.length ? `Tulisan terbaca: ${readable.slice(0, 8).join(", ")}.` : scales.length ? "" : "Tidak ada tulisan yang terbaca."}`.replace(/\s+/g, " ").trim()
       : "",
     uncertain: unsure ? `Ada ${count(unsure)} tulisan yang tidak terbaca dengan yakin.` : "",
     lines,

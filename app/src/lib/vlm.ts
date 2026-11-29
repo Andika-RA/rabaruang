@@ -1,12 +1,12 @@
-// Provider-agnostic Vision Enhancer for RabaRuang.
+// Provider-agnostic Vision Enhancer slot for RabaRuang.
 //
-// Phase 1 (Offline-first): Runs pure CV preprocessing + PP-OCRv6 with zero
-// local VLM download or CPU hang.
-// Phase 2 (Hybrid Cloud Vision): Register an optional online VisionEnhancer
-// (e.g. Gemini Flash API) via setVisionEnhancer() to enrich general-STEM
-// interpretation without touching the offline CV/OCR/RabaCanvas pipeline.
+// The offline pipeline runs pure CV preprocessing + PP-OCRv6 with no local
+// VLM download and no CPU hang. An enhancer registered through
+// setVisionEnhancer() may add general-STEM hints, but it stays optional and
+// outside the offline CV/OCR/RabaCanvas pipeline. This module itself performs
+// no I/O: it only defines the contract and the pure refinement parser.
 
-import type { Board } from "./board";
+import { isBoardKind, type Board } from "./board";
 import { NUMBER, type Text, type VlmRefinementInput } from "./vision/scene";
 
 export type VisionEnhanceOptions = {
@@ -31,8 +31,6 @@ export function setVisionEnhancer(enhancer: VisionEnhancer | null) {
 export function getActiveVisionEnhancer(): VisionEnhancer | null {
   return activeEnhancer && activeEnhancer.isAvailable() ? activeEnhancer : null;
 }
-
-const VALID_KINDS = new Set(["graph", "3d_solid", "2d_geometry", "flowchart", "circuit", "formula", "diagram"]);
 
 export const VISION_SYSTEM_PROMPT =
   "You are a STEM vision interpreter for blind students. Inspect the captured photo directly: it can be a graph, 3D solid (bangun ruang), 2D geometry, flowchart, physics/circuit diagram, formula, or any line sketch. OCR hints may have handwriting errors. Output ONLY valid JSON matching the schema. Write title, subject, summaryId (2-3 clear sentences), and insightsId (2-4 concise bullet strings explaining parts, lines, labels, and STEM meaning) in natural Indonesian. Only fill xTicks/yTicks/xName/yName if it is a coordinate graph. Never repeat instructions.";
@@ -61,6 +59,9 @@ function cleanLine(s: string): string {
 }
 
 // Strips <think> tags, markdown fences, and extracts + validates JSON safely.
+// This is a hints-only contract: marks stay owned by the board builder, so
+// there is no box -> shape field here to normalize, and every kind is checked
+// against the one board vocabulary.
 export function parseVlmRefinement(raw: string, originalTexts: Text[]): VlmRefinementInput | null {
   const cleaned = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
@@ -79,8 +80,8 @@ export function parseVlmRefinement(raw: string, originalTexts: Text[]): VlmRefin
   }
 
   const out: VlmRefinementInput = {};
-  if (typeof parsed.kind === "string" && VALID_KINDS.has(parsed.kind)) {
-    out.kind = parsed.kind as VlmRefinementInput["kind"];
+  if (isBoardKind(parsed.kind)) {
+    out.kind = parsed.kind;
   }
   if (typeof parsed.title === "string") {
     const title = cleanLine(parsed.title);
