@@ -23,7 +23,7 @@ export type Reading = {
   photo: { uri: string; width: number; height: number } | null;
   texts: Text[];
   timings: { step: string; ms: number }[];
-  // Retained for instant (<5ms) progressive re-builds when live VLM refines OCR/labels.
+  // Retained for instant (<5ms) progressive re-builds when optional vision enhancer refines OCR/labels.
   ink?: Ink;
 };
 
@@ -324,6 +324,7 @@ async function readPart(
     const maxTickThickness = Math.round(zoomFactor * 11);
     maskAxisAndTicks(data, decoded.width, decoded.height, toZoom(maskAxis.a), toZoom(maskAxis.b), radius, tickReach, maxTickThickness);
   }
+  stretchCropContrast(data, decoded.width, decoded.height);
   const found = await recognize({ data, width: decoded.width, height: decoded.height, format: "rgba", layout: "hwc" });
   const back = width / decoded.width; // reader pixels per zoomed pixel
   const place = (p: Point) => ({ x: x + p.x * back, y: y + p.y * back });
@@ -359,4 +360,46 @@ function toTexts(found: OcrDetection[], gray: Gray, scale: number): Text[] {
     })
     .filter((t) => looksLikeText(t, gray.width, gray.height))
     .flatMap((t) => splitNumbers(t, gray));
+}
+
+// Gently stretches luminance (2nd-98th percentile) on zoomed OCR crops so thin
+// ballpoint digits under phone shadows stand out cleanly for PP-OCRv6.
+function stretchCropContrast(rgba: Uint8Array, width: number, height: number) {
+  const n = width * height;
+  if (n < 16) return;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    const lum = Math.round(rgba[o]! * 0.299 + rgba[o + 1]! * 0.587 + rgba[o + 2]! * 0.114);
+    hist[lum]! += 1;
+  }
+  const lowTarget = Math.max(1, Math.floor(n * 0.02));
+  const highTarget = Math.max(lowTarget + 1, Math.floor(n * 0.98));
+  let lo = 0;
+  let hi = 255;
+  let acc = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v]!;
+    if (acc >= lowTarget) {
+      lo = v;
+      break;
+    }
+  }
+  acc = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v]!;
+    if (acc >= highTarget) {
+      hi = v;
+      break;
+    }
+  }
+  const span = hi - lo;
+  if (span < 16 || span >= 220) return;
+  const scale = 255 / span;
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    rgba[o] = Math.max(0, Math.min(255, Math.round((rgba[o]! - lo) * scale)));
+    rgba[o + 1] = Math.max(0, Math.min(255, Math.round((rgba[o + 1]! - lo) * scale)));
+    rgba[o + 2] = Math.max(0, Math.min(255, Math.round((rgba[o + 2]! - lo) * scale)));
+  }
 }

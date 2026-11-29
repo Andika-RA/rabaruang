@@ -361,18 +361,20 @@ function straightLines(mask: Mask, horizontal: boolean): { segments: Segment[]; 
   const { width: w, height: h } = mask;
   const along = horizontal ? w : h;
   const across = horizontal ? h : w;
+  const shortSide = Math.min(w, h);
   const thick = pass(mask.data, w, h, 3, !horizontal, false);
-  const half = Math.max(4, Math.round(along * 0.03));
+  const half = Math.max(4, Math.round(shortSide * 0.025));
   const opened = pass(pass(thick, w, h, half, horizontal, true), w, h, half, horizontal, false);
   const kept = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) kept[i] = opened[i]! & mask.data[i]!;
 
+  const minLength = Math.min(along * 0.2, shortSide * 0.28);
   const segments: Segment[] = [];
   const pixels = new Uint8Array(w * h);
   for (const c of components({ data: kept, width: w, height: h })) {
     const length = horizontal ? c.x1 - c.x0 : c.y1 - c.y0;
     const spread = horizontal ? c.y1 - c.y0 : c.x1 - c.x0;
-    if (length < along * 0.2 || spread > across * 0.15) continue;
+    if (length < minLength || spread > across * 0.15) continue;
     // Least-squares fit of the cross coordinate against the long one.
     const fit = (list: number[]) => {
       let n = 0;
@@ -1071,11 +1073,17 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
     // A photographed screen adds moire: stripes and fringes far fainter than
     // the drawing. Measured on a Galaxy A55, moire fringes reach at most 25% of
     // the drawing's contrast, while marker colours on a whiteboard reach 50% or
-    // more (green ~55%, red ~80% of black). So drop strokes under 30%, and thin
-    // 1-2 px stripes under 45%; a real coloured or ballpoint stroke is still kept.
+    // more (green ~55%, red ~80% of black). So drop strokes under 35%, and thin
+    // 1-2 px stripes under 60%; a real coloured stroke is still kept.
     const thickness = c.pixels.length / Math.max(c.x1 - c.x0, c.y1 - c.y0, 1);
     const relative = contrastOf(c) / strongest;
     if (relative < 0.30 || (thickness < 1.6 && relative < 0.45)) continue;
+    // Reject faint/small paper-edge or desk-shadow artifacts hugging the outer
+    // 4% frame border so they never pollute RabaCanvas or zoom out fitProject.
+    const edgeMarginX = w * 0.04;
+    const edgeMarginY = h * 0.04;
+    const hugsBorder = c.x0 <= edgeMarginX || c.x1 >= w - edgeMarginX || c.y0 <= edgeMarginY || c.y1 >= h - edgeMarginY;
+    if (hugsBorder && (relative < 0.62 || size < diagonal * 0.14)) continue;
     const stroke = centreLine(c, w, diagonal * 0.02);
     strokes.push({ ...stroke, pixels: c.pixels });
   }
