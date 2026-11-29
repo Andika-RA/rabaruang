@@ -877,4 +877,21 @@ describe("live vision OCR cleanup & VLM refinement", () => {
     expect(refined.analysis?.insights[1]).toContain("6 cm");
     expect(refined.analysis?.spoken).toContain("216 cm^3");
   });
+
+  test("hand-drawn axes with multiple tick marks on both axes are still detected as a graph", () => {
+    const tickedBoth = board((stroke) => {
+      drawGraph(stroke);
+      for (const x of [110, 175, 240, 305]) stroke([{ x, y: 254 }, { x, y: 268 }]);
+      for (const y of [70, 120, 170, 220]) stroke([{ x: 35, y }, { x: 49, y }]);
+    });
+    const ink = findInk(tickedBoth, []);
+    expect(ink.horizontal).toHaveLength(1);
+    expect(ink.vertical).toHaveLength(1);
+    expect(ink.strokes.filter((s) => !s.straight)).toHaveLength(1);
+  });
+
+  test("looksLikeText drops CJK OCR hallucinations such as '火' from handwritten X", () => {
+    expect(looksLikeText({ text: "火", confidence: 0.8, rect: { x: 100, y: 100, w: 18, h: 18 } }, W, H)).toBe(false);
+    expect(looksLikeText({ text: "X", confidence: 0.8, rect: { x: 100, y: 100, w: 18, h: 18 } }, W, H)).toBe(true);
+  });
 });

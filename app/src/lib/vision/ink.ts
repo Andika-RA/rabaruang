@@ -414,13 +414,18 @@ function straightLines(mask: Mask, horizontal: boolean): { segments: Segment[]; 
       // nearly every step of the length. A curving arm strays at both ends
       // and in the middle, so it is never rescued. The branch goes back to
       // the curve.
-      const near = c.pixels.filter((i) => all.off(i) <= 3);
+      const near = c.pixels.filter((i) => all.off(i) <= 3.5);
       const branch = new Uint8Array(w * h);
-      for (const i of c.pixels) if (all.off(i) > 3) branch[i] = 1;
-      const branches = components({ data: branch, width: w, height: h }).filter((b) => b.pixels.length > 3).length;
+      for (const i of c.pixels) if (all.off(i) > 3.5) branch[i] = 1;
+      const sigBranches = components({ data: branch, width: w, height: h }).filter((b) => b.pixels.length > 3);
+      // Allow either 1 branch (curve touching axis) or multiple compact tick stubs along the axis.
+      const allTickStubs = sigBranches.every((b) => {
+        const bAlong = horizontal ? b.x1 - b.x0 : b.y1 - b.y0;
+        return b.pixels.length <= Math.max(28, length * 0.14) && bAlong <= Math.max(14, length * 0.09);
+      });
       const steps = new Set(near.map((i) => (horizontal ? i % w : Math.floor(i / w)))).size;
       const refit = fit(near);
-      if (branches !== 1 || near.length < c.pixels.length * 0.7 || steps < (length + 1) * 0.9 || !straight(refit, near)) continue;
+      if ((sigBranches.length !== 1 && !allTickStubs) || near.length < c.pixels.length * 0.65 || steps < (length + 1) * 0.85 || !straight(refit, near)) continue;
       line = near;
       found = refit;
     }
@@ -1066,11 +1071,11 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
     // A photographed screen adds moire: stripes and fringes far fainter than
     // the drawing. Measured on a Galaxy A55, moire fringes reach at most 25% of
     // the drawing's contrast, while marker colours on a whiteboard reach 50% or
-    // more (green ~55%, red ~80% of black). So drop strokes under 35%, and thin
-    // 1-2 px stripes under 60%; a real coloured stroke is still kept.
+    // more (green ~55%, red ~80% of black). So drop strokes under 30%, and thin
+    // 1-2 px stripes under 45%; a real coloured or ballpoint stroke is still kept.
     const thickness = c.pixels.length / Math.max(c.x1 - c.x0, c.y1 - c.y0, 1);
     const relative = contrastOf(c) / strongest;
-    if (relative < 0.35 || (thickness < 2 && relative < 0.6)) continue;
+    if (relative < 0.30 || (thickness < 1.6 && relative < 0.45)) continue;
     const stroke = centreLine(c, w, diagonal * 0.02);
     strokes.push({ ...stroke, pixels: c.pixels });
   }

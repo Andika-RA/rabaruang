@@ -14,8 +14,12 @@ export const SURE = 0.6;
 // is short and about as long as its characters. The OCR model sometimes reports
 // a few letters over a whole drawing (seen on a real phone: "IA" over a graph);
 // trusting that box erases the drawing before lines are traced.
+const NON_LATIN_CJK = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/;
+
 export function looksLikeText(t: Text, width: number, height: number) {
-  const chars = Math.max(1, t.text.trim().length);
+  const trimmed = t.text.trim();
+  if (!trimmed || NON_LATIN_CJK.test(trimmed)) return false;
+  const chars = Math.max(1, trimmed.length);
   return t.rect.h <= 0.2 * Math.min(width, height) && t.rect.w <= t.rect.h * (chars + 2) * 1.5;
 }
 
