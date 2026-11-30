@@ -59,6 +59,13 @@ const ICONS = {
       <Circle cx={12} cy={12} r={2.2} stroke={c} {...line} />
     </>
   ),
+  image: (c) => (
+    <>
+      <Rect x={3.5} y={4.5} width={17} height={15} rx={2.5} stroke={c} {...line} />
+      <Circle cx={8.8} cy={9.6} r={1.5} stroke={c} {...line} />
+      <Path d="M4.5 17.5l4.4-4.4a1.6 1.6 0 0 1 2.2 0l1.9 1.9a1.6 1.6 0 0 0 2.2 0l1.2-1.2a1.6 1.6 0 0 1 2.2 0l1.9 1.9" stroke={c} {...line} />
+    </>
+  ),
   "text-size": (c) => <Path d="M3 18.5L8 6l5 12.5M4.8 14h6.4M14.5 18.5l3.25-7.5L21 18.5M15.6 16h4.3" stroke={c} {...line} />,
   ready: (c) => (
     <>

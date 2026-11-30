@@ -1,16 +1,19 @@
-// Finds the ink on a board photo with plain image processing, no AI.
-// The finger must follow real strokes, so geometry never comes from a model.
-// Works on a small grayscale copy: every coordinate here is in that image's pixels.
-
 import type { Point } from "../board";
 import { corners, hull, nameShape } from "./shapes";
+import { fillSurfaceInside, findSurface, surfaceInside, type Surface } from "./surface";
+import type { SeriesInfo } from "./series";
 
 export type Gray = { data: Uint8Array; width: number; height: number };
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Mask = { data: Uint8Array; width: number; height: number };
+// Colour planes at the same size as the gray copy, for telling a coloured
+// series, its markers, and neutral gridlines apart.
+export type ColorPlanes = { width: number; height: number; r: Uint8Array; g: Uint8Array; b: Uint8Array };
 
 export type Segment = { a: Point; b: Point };
 export type Stroke = { points: Point[]; straight: boolean };
+// A closed shape found by the ink pass: its box, its name, and its outline.
+export type Shape = Rect & { name: string; outline: Point[] };
 export type Ink = {
   width: number;
   height: number;
@@ -20,11 +23,12 @@ export type Ink = {
   shapes: Shape[];
   // Cross ("X") or tick markers drawn directly on a curve, in ink pixels.
   markers?: Point[];
+  // The surface the ink was read from, and the ink mask it was traced from.
+  surface?: Surface;
+  mask?: Mask;
+  // Populated when series extraction ran alongside the ink pass.
+  series?: SeriesInfo;
 };
-// A closed shape, named the way a maths lesson names it, with its outline.
-export type Shape = Rect & { name: string; outline: Point[] };
-
-// Box-averages an RGBA image down so its longer side is at most maxSide.
 export function toGray(rgba: Uint8Array, width: number, height: number, maxSide: number): Gray {
   const scale = Math.min(1, maxSide / Math.max(width, height));
   const w = Math.max(1, Math.round(width * scale));
@@ -47,6 +51,43 @@ export function toGray(rgba: Uint8Array, width: number, height: number, maxSide:
     }
   }
   return { data, width: w, height: h };
+}
+
+// Box-averages an RGBA image into colour planes at the same size as toGray,
+// so a stroke's pixels can be asked for their colour. The same maxSide keeps
+// the two copies aligned pixel for pixel.
+export function toColor(rgba: Uint8Array, width: number, height: number, maxSide = 480): ColorPlanes {
+  const scale = Math.min(1, maxSide / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  const r = new Uint8Array(w * h);
+  const g = new Uint8Array(w * h);
+  const b = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.floor((y * height) / h);
+    const y1 = Math.max(y0 + 1, Math.floor(((y + 1) * height) / h));
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.floor((x * width) / w);
+      const x1 = Math.max(x0 + 1, Math.floor(((x + 1) * width) / w));
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        for (let sx = x0; sx < x1; sx++) {
+          const i = (sy * width + sx) * 4;
+          sr += rgba[i]!;
+          sg += rgba[i + 1]!;
+          sb += rgba[i + 2]!;
+        }
+      }
+      const n = (y1 - y0) * (x1 - x0);
+      const at = y * w + x;
+      r[at] = sr / n;
+      g[at] = sg / n;
+      b[at] = sb / n;
+    }
+  }
+  return { width: w, height: h, r, g, b };
 }
 
 // The board is what the camera is aimed at, so it covers the middle of the
@@ -151,9 +192,39 @@ function strongest(counts: Uint32Array, rank: number) {
   return 0;
 }
 
-export function inkMask(gray: Gray, contrast = 12): Mask & { strength: Uint8Array } {
+export function inkMask(gray: Gray, contrast = 12, surface?: Surface): Mask & { strength: Uint8Array } {
   const { data, width: w, height: h } = gray;
-  const { colour, inside } = boardArea(gray);
+  // A confidently found surface seeds both answers: its own median tone picks
+  // ink polarity (a dark-theme screen's bright strokes are the ink), and its
+  // rectangle keeps the bezel, the desk, and the chrome strip outside. Without
+  // one, fall back to the old board-colour hull.
+  let colour: number;
+  let inside: Uint8Array;
+  if (surface && surface.confidence >= 0.45) {
+    colour = surface.tone;
+    inside = new Uint8Array(w * h);
+    const rect = surfaceInside(surface);
+    if (surface.quad) {
+      fillSurfaceInside(surface.quad, rect, w, h, inside);
+    } else {
+      const x0 = Math.max(0, Math.floor(rect.x));
+      const x1 = Math.min(w, Math.ceil(rect.x + rect.w));
+      const y0 = Math.max(0, Math.floor(rect.y));
+      const y1 = Math.min(h, Math.ceil(rect.y + rect.h));
+      for (let y = y0; y < y1; y++) inside.fill(1, y * w + x0, y * w + x1);
+    }
+    for (const band of surface.chrome) {
+      const bx0 = Math.max(0, Math.floor(band.x));
+      const bx1 = Math.min(w, Math.ceil(band.x + band.w));
+      const by0 = Math.max(0, Math.floor(band.y));
+      const by1 = Math.min(h, Math.ceil(band.y + band.h));
+      for (let y = by0; y < by1; y++) inside.fill(0, y * w + bx0, y * w + bx1);
+    }
+  } else {
+    const area = boardArea(gray);
+    colour = area.colour;
+    inside = area.inside;
+  }
   // Running sums of the board's pixels and of their count, so each pixel is
   // compared with the board around it only: near the board's edge, a dark
   // wall must not make the board look lighter than its surroundings.
@@ -978,10 +1049,14 @@ function joinPieces(strokes: TracedStroke[], lines: Segment[], gap: number, near
 
 // The whole ink pass. Text rectangles (from OCR) are erased first, then closed
 // shapes, then long straight lines; what is left becomes strokes.
-export function findInk(gray: Gray, textRects: Rect[]): Ink {
+export function findInk(gray: Gray, textRects: Rect[], surface?: Surface): Ink {
   const { width: w, height: h } = gray;
   const diagonal = Math.hypot(w, h);
-  const mask = inkMask(gray);
+  // The whole pass works on the surface, so a bezel's edge and a browser bar
+  // can never be mistaken for a drawing. Callers may pass what they already
+  // found; otherwise it is detected here.
+  const onSurface = surface ?? findSurface(gray);
+  const mask = inkMask(gray, 12, onSurface);
   // A long line running through a text box is not writing: the reader can box
   // the tick marks on an axis, and the box covers the axis too (seen on a
   // tester's phone: a graph lost its x axis). Only the writing is erased.
@@ -1118,5 +1193,15 @@ export function findInk(gray: Gray, textRects: Rect[]): Ink {
     return false;
   });
   const cleanOpen: Stroke[] = open.map(({ points, straight }) => ({ points, straight }));
-  return { width: w, height: h, horizontal: horizontal.segments, vertical: vertical.segments, strokes: cleanOpen, shapes, markers };
+  return {
+    width: w,
+    height: h,
+    horizontal: horizontal.segments,
+    vertical: vertical.segments,
+    strokes: cleanOpen,
+    shapes,
+    markers,
+    surface: onSurface,
+    mask: { data: mask.data.slice(), width: w, height: h },
+  };
 }

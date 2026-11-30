@@ -7,18 +7,19 @@ import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { boardShape, isNewBoard } from "../lib/board";
+import { pickAndRead } from "../lib/photo-input";
 import { forget, readPhoto, smallGray, type Reading } from "../lib/read-board";
 import { speak } from "../lib/sound";
 import { getRecognizer, setNumbers, setReading as keepReading } from "../lib/store";
 import { checkFrame, inkChanged, judge, LIMITS, moved, needsReread, settled, type FrameCheck, type FrameState } from "../lib/vision/frame";
 import { Button, CameraStatus, Chip, IconButton } from "../ui/components";
 import { appear, EASE_OUT, useLessMotion } from "../ui/motion";
-import { t, type, themed } from "../ui/theme";
+import { t, tokens, type, themed } from "../ui/theme";
 import { BoardView, type Mode } from "./board";
 
 // Before the first reading: guide the camera. After it: watch the board.
 type Aim = FrameState | "membaca" | "tidak terbaca";
-type Watch = "dipantau" | "membaca" | "diperbarui" | "menunggu" | "lepas";
+type Watch = "dipantau" | "membaca" | "diperbarui" | "menunggu" | "lepas" | "foto";
 
 // What the phone says, so a blind student can aim without seeing the screen.
 const AIM: Record<Aim, string> = {
@@ -35,6 +36,7 @@ const WATCH: Record<Watch, string> = {
   diperbarui: "Papan diperbarui. Tetap dipantau.",
   menunggu: "Papan berubah. Ketuk Muat papan baru untuk memuatnya.",
   lepas: "Papan tidak terlihat. Perubahan tidak dipantau. Papan terakhir tetap bisa dijelajahi.",
+  foto: "Papan dari foto. Kamera tidak dipantau.",
 };
 const REPEAT_MS = 6000; // repeat an unchanged aiming hint this often
 const CHECK_SIDE = 240; // px, enough to judge sharpness, motion and ink quickly
@@ -66,6 +68,7 @@ const WATCH_CHIP: Record<Watch, { kind: "tealPulse" | "tealStill" | "amber" | "o
   diperbarui: { kind: "tealStill", label: "Diperbarui" },
   menunggu: { kind: "amber", label: "Papan berubah" },
   lepas: { kind: "off", label: "Tidak dipantau" },
+  foto: { kind: "tealStill", label: "Dari foto" },
 };
 
 export default function Live() {
@@ -88,6 +91,8 @@ export default function Live() {
   const [check, setCheck] = useState<FrameCheck | null>(null);
   const [checks, setChecks] = useState(0);
   const [error, setError] = useState("");
+  const [picking, setPicking] = useState(false);
+  const [pickNote, setPickNote] = useState("");
 
   // The board being explored updates by itself, but never under the finger: a
   // newer board waits until the finger lifts.
@@ -107,6 +112,13 @@ export default function Live() {
   const touchingRef = useRef(false);
   const applyRef = useRef<(next: Reading) => void>(() => {});
   const showRef = useRef<(next: Watch) => void>(() => {});
+  // A picked photo is read outside the camera loop and handed to it: adopted
+  // at once while the loop runs, or held here until the camera is ready.
+  const pickingRef = useRef(false);
+  const liveRef = useRef(false);
+  const adoptRef = useRef<(next: Reading) => void>(() => {});
+  const picked = useRef<Reading | null>(null);
+  const pickedVersion = useRef(0); // bumped so a frame read before the pick is dropped
   const announceRef = useRef<(text: string) => void>(() => {});
   // The "Ada papan baru" card and its spoken hint come together, never while a
   // finger is on the board (the card changes the layout under it).
@@ -134,6 +146,39 @@ export default function Live() {
     showRef.current("dipantau");
   };
 
+  // A photo from the gallery is read exactly like a camera frame. While the
+  // loop runs it adopts the board on its next frame; before that, the picked
+  // reading waits in a ref so the camera cannot replace it when it starts.
+  const choosePhoto = async () => {
+    if (pickingRef.current) return;
+    const recognize = getRecognizer();
+    if (!recognize) {
+      setPickNote("Model baca tulisan belum siap. Tunggu sebentar, lalu coba lagi.");
+      return;
+    }
+    pickingRef.current = true;
+    setPicking(true);
+    setPickNote("");
+    try {
+      const pickedPhoto = await pickAndRead(recognize);
+      if (pickedPhoto.kind === "cancelled") return;
+      if (pickedPhoto.kind === "failed") {
+        setPickNote(pickedPhoto.message);
+        return;
+      }
+      pickedVersion.current += 1; // a frame already being read is stale now
+      if (liveRef.current) adoptRef.current(pickedPhoto.reading);
+      else {
+        picked.current = pickedPhoto.reading;
+        keepReading(pickedPhoto.reading);
+        setReading(pickedPhoto.reading);
+      }
+    } finally {
+      pickingRef.current = false;
+      setPicking(false);
+    }
+  };
+
   // The camera is asked for from the explainer's button, never on mount: the
   // student reads why first, and a "deny" does not bring the dialog back.
 
@@ -151,6 +196,7 @@ export default function Live() {
     let readAt = 0;
     let seenAt = Date.now();
     let watching: Watch = "dipantau";
+    let fromPhoto = false; // a picked photo is shown, not watched
     let candidate = ""; // a different board read once, applied when read again
     // A different board read because the board changed, applied when the next
     // frame shows the board still as photographed.
@@ -180,13 +226,32 @@ export default function Live() {
       if (next === "dipantau") announced = { text: "", at: 0 };
     };
 
+    // Take a picked photo as this session's board, and throw away a camera
+    // reading that was still in flight or waiting to be offered.
+    const adopt = (next: Reading) => {
+      if (pending) drop(pending);
+      pending = null;
+      candidate = "";
+      fromPhoto = true;
+      applyRef.current(next);
+      show("foto");
+    };
+
     // One frame: check it, and read the board when it is worth it. A failed
     // frame must not end the session: the camera restarts when its picture
     // size is set, and phones drop a capture now and then.
     const step = async () => {
+      if (fromPhoto) return; // the chosen photo is not monitored
+      const version = pickedVersion.current; // a pick during this frame makes it stale
       // A finger on the board: no change is applied now anyway, so the camera
       // rests until it lifts.
       if (current.current && touchingRef.current) return;
+      const waitingPick = picked.current;
+      if (waitingPick) {
+        picked.current = null;
+        adopt(waitingPick);
+        return; // a frame taken now would only re-read the same board
+      }
       const recognize = getRecognizer();
       if (!recognize) throw new Error("Model baca tulisan belum siap. Kembali dan tunggu sampai siap.");
       const picture = await camera.current?.takePictureAsync({ quality: 0.8, shutterSound: false });
@@ -194,6 +259,9 @@ export default function Live() {
       try {
         if (!alive) return;
         const gray = await smallGray(picture.uri, CHECK_SIDE);
+        // A photo chosen while this frame was being taken wins: do not spend
+        // seconds reading the room over it.
+        if (fromPhoto || version !== pickedVersion.current) return;
         const frame = checkFrame(gray, previous);
         const result = judge(frame, steady);
         previous = gray;
@@ -213,9 +281,9 @@ export default function Live() {
           setAim("membaca");
           announce(AIM.membaca);
           const first = await readPhoto({ uri: picture.uri, width: picture.width, height: picture.height }, recognize);
-          if (!alive || !first.board.found) drop(first);
-          if (!alive) return;
+          if (!alive || version !== pickedVersion.current) return drop(first);
           if (!first.board.found) {
+            drop(first);
             setAim("tidak terbaca");
             announce(AIM["tidak terbaca"]);
             steady = 0;
@@ -268,7 +336,7 @@ export default function Live() {
         const before = watching;
         show("membaca");
         const next = await readPhoto({ uri: picture.uri, width: picture.width, height: picture.height }, recognize);
-        if (!alive) return drop(next);
+        if (!alive || version !== pickedVersion.current) return drop(next);
         // Measured from the photo just read, like the places: the median of
         // recent frames still holds the board before a change, so the next
         // still frame would look changed (seen on a Galaxy A55: every new board
@@ -303,6 +371,9 @@ export default function Live() {
         forget(picture.uri);
       }
     };
+
+    liveRef.current = true;
+    adoptRef.current = adopt;
 
     (async () => {
       let failures = 0;
@@ -348,11 +419,15 @@ export default function Live() {
 
     return () => {
       alive = false;
+      liveRef.current = false;
+      adoptRef.current = () => {};
       drop(current.current);
       drop(waiting.current);
       drop(pending);
+      drop(picked.current);
       current.current = null;
       waiting.current = null;
+      picked.current = null;
     };
   }, [cameraReady]);
 
@@ -440,6 +515,19 @@ export default function Live() {
               detail={error || (found ? "Tahan ponsel tetap diam" : undefined)}
               busy={aim === "membaca"}
             />
+            <Button
+              type="secondary"
+              onCamera
+              icon="image"
+              label={picking ? "Membaca foto…" : "Pilih foto"}
+              disabled={picking || aim === "membaca"}
+              onPress={choosePhoto}
+            />
+            {pickNote ? (
+              <Text style={[type.small, { color: tokens.dark.dangerText }]} accessibilityLiveRegion="polite">
+                {pickNote}
+              </Text>
+            ) : null}
             {__DEV__ ? <Text style={[type.small, { color: t.text4 }]}>{numbers}</Text> : null}
           </View>
         </View>
