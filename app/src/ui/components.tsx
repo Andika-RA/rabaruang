@@ -48,8 +48,13 @@ export function Button(props: {
   onPress: () => void;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
+  // A button that floats over the camera picture: always glass and white,
+  // whatever the theme, like IconButton's onCamera.
+  onCamera?: boolean;
 }) {
   const c = BUTTON()[props.type];
+  const solid = useHighContrast();
+  const ink = props.onCamera ? tokens.dark.text1 : c.text;
   return (
     <Press
       accessibilityRole="button"
@@ -57,13 +62,19 @@ export function Button(props: {
       accessibilityState={{ disabled: !!props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}
-      style={[styles().button, { backgroundColor: c.bg, borderColor: c.ring }, props.type === "primary" && styles().primary, props.disabled && styles().disabled, props.style]}
+      style={[
+        styles().button,
+        props.onCamera ? glass(solid) : { backgroundColor: c.bg, borderColor: c.ring },
+        !props.onCamera && props.type === "primary" && styles().primary,
+        props.disabled && styles().disabled,
+        props.style,
+      ]}
     >
-      {props.icon ? <Icon name={props.icon} color={c.text} /> : null}
-      <Text style={[type.label, { color: c.text, textAlign: "center", flexShrink: 1 }]} numberOfLines={2}>
+      {props.icon ? <Icon name={props.icon} color={ink} /> : null}
+      <Text style={[type.label, { color: ink, textAlign: "center", flexShrink: 1 }]} numberOfLines={2}>
         {props.label}
       </Text>
-      {props.trailing ? <Icon name={props.trailing} size={18} color={c.text} /> : null}
+      {props.trailing ? <Icon name={props.trailing} size={18} color={ink} /> : null}
     </Press>
   );
 }

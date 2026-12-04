@@ -25,6 +25,14 @@ export default function Dev() {
               ))}
               {reading.timings.length ? <Line left="Total" right={`${(total / 1000).toFixed(2)} dtk`} strong /> : null}
             </Block>
+            {reading.surface ? (
+              <Block title="Permukaan yang dibaca">
+                <Line left="Jenis" right={SURFACE_KIND[reading.surface.kind]} />
+                <Line left="Keyakinan" right={`${(reading.surface.confidence * 100).toFixed(0)}%`} warn={reading.surface.confidence < 0.45} />
+                <Line left="Ukuran" right={`${Math.round(reading.surface.rect.w)} x ${Math.round(reading.surface.rect.h)}`} />
+                <Line left="Pita UI disaring" right={String(reading.surface.chrome.length)} warn={reading.surface.chrome.length > 0} />
+              </Block>
+            ) : null}
             <Block title={`Tulisan terbaca (${reading.texts.length})`}>
               {reading.texts.map((x, i) => (
                 <Line key={i} left={`"${x.text}"`} right={`${(x.confidence * 100).toFixed(0)}%`} warn={x.confidence < SURE} />
@@ -51,6 +59,8 @@ export default function Dev() {
     </View>
   );
 }
+
+const SURFACE_KIND = { screen: "Layar", paper: "Kertas", whiteboard: "Papan tulis", unknown: "Tidak pasti" } as const;
 
 function Block({ title, children }: { title: string; children: React.ReactNode }) {
   return (

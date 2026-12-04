@@ -2,8 +2,11 @@
 // Output coordinates are 0-1000 of the image, like the web prototype.
 
 import { boardCoordinate, formatCoordinate, formatNumberId, type AxisScale, type AxisTick, type Board, type BoardAnalysis, type BoardCalibration, type BoardLabel, type BoardLine, type BoardMark, type Point } from "../board";
-import { analyzeGeneralBoard, analyzeGraph, FORMULA_RE, pointPhase, smoothPolyline, type PlottedInput } from "./interpret";
-import { components, inkMask, type Gray, type Ink, type Rect, type Segment } from "./ink";
+import { analyzeChart, analyzeGeneralBoard, analyzeGraph, FORMULA_RE, pointPhase, smoothPolyline, type PlottedInput } from "./interpret";
+import { components, inkMask, type ColorPlanes, type Gray, type Ink, type Rect, type Segment } from "./ink";
+import { readGrammar, selectAxes, type Grammar } from "./grammar";
+import { findSeries, type SeriesInfo } from "./series";
+import type { Surface } from "./surface";
 
 export type Text = { text: string; confidence: number; rect: Rect };
 
@@ -14,8 +17,18 @@ export const SURE = 0.6;
 // is short and about as long as its characters. The OCR model sometimes reports
 // a few letters over a whole drawing (seen on a real phone: "IA" over a graph);
 // trusting that box erases the drawing before lines are traced.
+const NON_LATIN_CJK = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/;
+
 export function looksLikeText(t: Text, width: number, height: number) {
-  const chars = Math.max(1, t.text.trim().length);
+  const trimmed = t.text.trim();
+  if (!trimmed || NON_LATIN_CJK.test(trimmed)) return false;
+  const chars = Math.max(1, trimmed.length);
+  // A title written up the side of a chart is a normal word turned on its
+  // side: its height is the word's length, not a box stretched over the
+  // drawing. Keep clearly vertical boxes with at least three characters.
+  if (t.rect.h > 0 && t.rect.w / t.rect.h < 0.45 && chars >= 3) {
+    return t.rect.w <= 0.12 * Math.min(width, height) && t.rect.h <= 0.4 * Math.max(width, height);
+  }
   return t.rect.h <= 0.2 * Math.min(width, height) && t.rect.w <= t.rect.h * (chars + 2) * 1.5;
 }
 
@@ -229,7 +242,28 @@ export function fixScales(axes: Segment[], texts: Text[], gray: Gray, unread: Ma
   const out = texts.map((t) => ({ ...t }));
   const reach = Math.hypot(gray.width, gray.height) * SCALE_REACH;
   const scales = axes.flatMap((axis) => scaleOf(axis, out, reach) ?? []);
+  const DECIMAL_GARBLE = /^[oO0][.,]?([fFsSbB])$/;
+  const GARBLE_DIGIT: Record<string, string> = { f: "5", F: "5", s: "5", S: "5", b: "6", B: "6" };
+
   for (const { numbers, along, across, row, size } of scales) {
+    // Rescue handwritten decimal garbles sitting in a decimal scale row (e.g. "0.5" read as "of").
+    const hasDecimals = numbers.some((n) => /^0[.,]\d+$/.test(n.text.trim()));
+    if (hasDecimals) {
+      for (const t of out) {
+        if (NUMBER.test(t.text.trim())) continue;
+        const m = t.text.trim().match(DECIMAL_GARBLE);
+        if (!m) continue;
+        const c = centre(t.rect);
+        if (Math.abs(across(c) - row) > size * 1.4) continue;
+        const digit = GARBLE_DIGIT[m[1]!];
+        if (!digit) continue;
+        const sep = numbers.find((n) => n.text.includes(",")) ? "," : ".";
+        t.text = `0${sep}${digit}`;
+        t.confidence = Math.max(t.confidence, SURE);
+        numbers.push(t);
+      }
+      numbers.sort((p, q) => along(centre(p.rect)) - along(centre(q.rect)));
+    }
     const values = numbers.map((t) => valueOf(t.text));
     let rising = 0;
     for (let i = 1; i < values.length; i++) rising += Math.sign(values[i]! - values[i - 1]!);
@@ -594,10 +628,29 @@ export function withCloserLook(first: Text[], closer: Text[]): Text[] {
   const overlap = (a: Rect, b: Rect) => {
     const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
     const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-    return w > 0 && h > 0 && w * h > 0.3 * Math.min(a.w * a.h, b.w * b.h);
+    return w > 0 && h > 0 && w * h > 0.25 * Math.min(a.w * a.h, b.w * b.h);
   };
-  const out = first.filter((f) => closer.filter((c) => overlap(f.rect, c.rect)).length < 2);
-  for (const c of closer) if (!out.some((o) => overlap(o.rect, c.rect))) out.push(c);
+  const out: Text[] = [];
+  for (const f of first) {
+    const hits = closer.filter((c) => overlap(f.rect, c.rect));
+    if (hits.length === 0) {
+      out.push(f);
+      continue;
+    }
+    // Closer pass is 3x zoomed & axis-and-tick-masked: replace f whenever closer
+    // split it, f was non-numeric (e.g. "of" -> "0.5"), or closer returned a
+    // cleaner/shorter numeric reading (e.g. "0.17" -> "0.1") or higher confidence.
+    const fTrim = f.text.trim();
+    const fIsNum = NUMBER.test(fTrim);
+    const cleaner = hits.some(
+      (c) => !fIsNum || c.text.trim().length < fTrim.length || c.confidence >= f.confidence - 0.05,
+    );
+    if (hits.length >= 2 || cleaner) continue;
+    out.push(f);
+  }
+  for (const c of closer) {
+    if (!out.some((o) => overlap(o.rect, c.rect))) out.push(c);
+  }
   return out;
 }
 
@@ -620,7 +673,149 @@ const tidy = (text: string) => text.trim().replace(/\s+/g, " ");
 const isShortName = (text: string) => /^[\p{L}\p{N}]{1,3}$/u.test(text) && text.length <= 3;
 const isCrossMarker = (text: string) => /^[xX×+*]$/.test(text.trim());
 
-export function buildBoard(ink: Ink, texts: Text[]): Board {
+export type VlmHints = {
+  kind?: "graph" | "3d_solid" | "2d_geometry" | "flowchart" | "circuit" | "formula" | "diagram";
+  title?: string;
+  subject?: string;
+  xName?: string | null;
+  yName?: string | null;
+  summaryId?: string;
+  insightsId?: string[];
+};
+
+// A chart with a trusted scale and one value per category: its own board,
+// built from the series vertices and the grammar ticks. Keeping it separate
+// from the general graph path means a chart never borrows a parabola shape or
+// a speculative unread mark from the hand-drawn heuristics.
+// A screen photographed at an angle is keystoned: its top edge rises, its
+// bottom edge is flat, and every horizontal gridline in between keeps the
+// slope of the row it sits on. Values are read against the y-axis, so move a
+// point's y along that local horizontal before comparing it with the ticks.
+function dekeystonedY(ink: Ink, x: number, y: number, axisX: number): number {
+  const quad = ink.surface?.quad;
+  if (!quad || (ink.surface?.confidence ?? 0) < 0.45) return y;
+  const [tl, tr, br, bl] = quad;
+  const topDy = tr.x - tl.x;
+  const bottomDy = br.x - bl.x;
+  if (Math.abs(topDy) < 1 || Math.abs(bottomDy) < 1) return y;
+  const topSlope = (tr.y - tl.y) / topDy;
+  const bottomSlope = (br.y - bl.y) / bottomDy;
+  const topY = (tl.y + tr.y) / 2;
+  const bottomY = (bl.y + br.y) / 2;
+  if (!(bottomY - topY > 4)) return y;
+  const t = Math.min(1, Math.max(0, (bottomY - y) / (bottomY - topY)));
+  const slope = bottomSlope + (topSlope - bottomSlope) * t;
+  if (!Number.isFinite(slope) || Math.abs(slope) > 0.18) return y;
+  return y - slope * (x - axisX);
+}
+
+function buildChartBoard(ink: Ink, grammar: Grammar, series: SeriesInfo, vlmHints?: VlmHints): Board {
+  const { width: w, height: h } = ink;
+  const nx = (x: number) => Math.round((x / w) * 1000);
+  const ny = (y: number) => Math.round((y / h) * 1000);
+  const np = (p: Point) => ({ x: nx(p.x), y: ny(p.y) });
+  const valuePoint = (p: Point) => ({ x: p.x, y: dekeystonedY(ink, p.x, p.y, grammar.axisX) });
+  const decimals = grammar.yTicks.some((t) => Math.abs(t.value - Math.round(t.value)) > 1e-6) ? 1 : 0;
+  const fmt = (v: number) => formatNumberId(v, decimals);
+  const ticks = grammar.yTicks.map((t) => ({ pos: ny(t.y), value: t.value, label: fmt(t.value), point: { x: 0, y: ny(t.y) } }));
+  let calibration: BoardCalibration | undefined;
+  if (ticks.length >= 2) {
+    const first = ticks[0]!;
+    const last = ticks[ticks.length - 1]!;
+    const slope = (last.value - first.value) / Math.max(1e-6, last.pos - first.pos);
+    const intercept = first.value - slope * first.pos;
+    calibration = { y: { ax: 0, ay: 0, ux: 0, uy: 1, slope, intercept, decimals, ticks }, yName: "nilai" };
+  }
+  const slotXs = grammar.xSlots.map((slot) => slot.x).sort((a, b) => a - b);
+  const gaps = slotXs.slice(1).map((x, i) => x - slotXs[i]!);
+  const pitch = gaps.length ? gaps.slice().sort((a, b) => a - b)[gaps.length >> 1]! : Math.hypot(w, h) * 0.1;
+  const maxSnap = Math.max(7, pitch * 0.45);
+  const slotFor = (x: number) => {
+    let best: (typeof grammar.xSlots)[number] | null = null;
+    let bestDistance = maxSnap;
+    for (const slot of grammar.xSlots) {
+      const d = Math.abs(slot.x - x);
+      if (d < bestDistance) {
+        best = slot;
+        bestDistance = d;
+      }
+    }
+    return best;
+  };
+  const chartPoints = series.points.map((p, i) => {
+    const norm = np(p);
+    const corrected = np(valuePoint(p));
+    const value = boardCoordinate(calibration, corrected.x, corrected.y)?.y ?? 0;
+    const slot = slotFor(p.x);
+    return { label: slot?.label ?? `P${i + 1}`, value, x: norm.x, y: norm.y, slot: !!slot };
+  });
+
+  const slotRects = new Set(grammar.xSlots.map((slot) => slot.rect));
+  const candidates = grammar.kept
+    .filter((t) => !slotRects.has(t.rect) && /[a-zA-Z]{2}/.test(t.text) && !/^-?\d+(?:[.,]\d+)?$/.test(t.text.trim()) && !/^[xy]$/i.test(t.text.trim()))
+    .sort((a, b) => b.text.trim().length - a.text.trim().length);
+  const title = candidates[0] ? tidy(candidates[0].text) : series.kind === "bars" ? "Grafik batang" : "Grafik garis";
+  let analysis = analyzeChart({ points: chartPoints, kind: series.kind, calibration, title });
+  const hintLines = [...(vlmHints?.summaryId ? [vlmHints.summaryId] : []), ...(vlmHints?.insightsId ?? [])].filter(Boolean);
+  if (hintLines.length) {
+    analysis = {
+      ...analysis,
+      insights: [...hintLines, ...analysis.insights.filter((line) => !hintLines.includes(line))],
+      spoken: `${hintLines.join(" ")} ${analysis.spoken}`.trim(),
+    };
+  }
+
+  const lines: BoardLine[] = [
+    {
+      id: "k1",
+      label: series.kind === "bars" ? "Batang data" : "Garis data",
+      role: "curve",
+      points: series.points.map(np),
+      keywords: ["grafik", "data", "garis"],
+    },
+  ];
+  const marks: BoardMark[] = chartPoints.map((p, i) => {
+    const corrected = np(valuePoint(series.points[i]!));
+    const coordinate = boardCoordinate(calibration, corrected.x, corrected.y);
+    return {
+      id: `d${i + 1}`,
+      label: p.label,
+      spoken: `${p.label}, nilai ${fmt(p.value)}`,
+      kind: "point",
+      ...(coordinate ? { coordinate } : {}),
+      x: p.x,
+      y: p.y,
+      w: 36,
+      h: 36,
+      keywords: ["titik data", "nilai", p.label.toLowerCase()],
+    };
+  });
+  const uncertain: string[] = [];
+  if (series.clipped) uncertain.push("Grafik tampak terpotong di tepi.");
+  if (grammar.xSlots.some((slot) => slot.inferred)) uncertain.push("Satu label kategori tidak terbaca dan dilengkapi dari urutan.");
+  if (chartPoints.some((p) => !p.slot)) uncertain.push("Sebagian titik tidak punya label kategori.");
+  const finalTitle = vlmHints?.title?.trim() || title;
+  const finalKind: Board["kind"] =
+    vlmHints?.kind === "formula" ? "formula" : vlmHints?.kind === "flowchart" ? "flowchart" : vlmHints?.kind && vlmHints.kind !== "graph" ? "diagram" : "graph";
+  return {
+    found: true,
+    hint: "",
+    kind: finalKind,
+    title: finalTitle,
+    summary: `${finalTitle}. ${analysis.spoken}`.replace(/\s+/g, " ").trim(),
+    uncertain: uncertain.join(" "),
+    lines,
+    marks,
+    labels: [],
+    ...(calibration ? { calibration } : {}),
+    analysis,
+  };
+}
+const DECIMAL_LOOKALIKE = /^[oO0][.,]?[fFsSbB5lI12]$/;
+
+export type BuildOptions = { color?: ColorPlanes; surface?: Surface };
+
+export function buildBoard(ink: Ink, texts: Text[], vlmHints?: VlmHints, options?: BuildOptions): Board {
   const { width: w, height: h } = ink;
   const diagonal = Math.hypot(w, h);
   const nx = (x: number) => Math.round((x / w) * 1000);
@@ -628,11 +823,24 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
   const np = (p: Point) => ({ x: nx(p.x), y: ny(p.y) });
   const box = (r: Rect) => ({ x: nx(r.x + r.w / 2), y: ny(r.y + r.h / 2), w: nx(r.w), h: ny(r.h) });
 
-  // Axes: the horizontal and vertical pair that meet, at a corner (an L) or
-  // crossing (a +, origin in the middle), preferring the pair whose shorter
-  // line is longest. A longer line elsewhere, such as the board's own edge,
-  // must not stop two lines that do meet from being axes.
+  // Words first: chrome is vetoed before it can become a tick or a label. The
+  // series is extracted before the grammar because a recovered zero tick needs
+  // the bars' baseline as evidence.
+  const surface = options?.surface ?? ink.surface;
+  const series = ink.series ?? findSeries(ink, { ...(options?.color ? { color: options.color } : {}), ...(surface ? { surface } : {}), textRects: texts.map((t) => t.rect) });
+  const grammar = readGrammar(ink, texts, surface, series);
+  texts = grammar.kept;
+  if (grammar.mode === "chart" && series && grammar.xSlots.length >= 3) {
+    return buildChartBoard(ink, grammar, series, vlmHints);
+  }
+
+  // Axes: the pair that meets, is perpendicular, and contains the drawing,
+  // with fallbacks for hand-drawn boards where the evidence is thin.
   let axes: { x: Segment; y: Segment } | null = null;
+  if (grammar.mode !== "geometry" && grammar.mode !== "formula") {
+    const picked = selectAxes(ink);
+    if (picked && picked.score >= 0.5) axes = { x: picked.x, y: picked.y };
+  }
   let axesScore = 0;
   // How far apart two lines stay: 0 when they touch or cross.
   const apart = (x: Segment, y: Segment) => {
@@ -641,12 +849,14 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
     const beyond = (v: number, a: number, b: number) => Math.max(0, Math.min(a, b) - v, v - Math.max(a, b));
     return Math.hypot(beyond(cx, x.a.x, x.b.x), beyond(cy, y.a.y, y.b.y));
   };
-  for (const x of ink.horizontal) {
-    for (const y of ink.vertical) {
-      const score = Math.min(length(x), length(y));
-      if (apart(x, y) < diagonal * 0.06 && score > axesScore) {
-        axes = { x, y };
-        axesScore = score;
+  if (!axes && grammar.mode !== "geometry" && grammar.mode !== "formula") {
+    for (const x of ink.horizontal) {
+      for (const y of ink.vertical) {
+        const score = Math.min(length(x), length(y));
+        if (apart(x, y) < diagonal * 0.06 && score > axesScore) {
+          axes = { x, y };
+          axesScore = score;
+        }
       }
     }
   }
@@ -697,10 +907,30 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
     // An axis is usually named at its far end: right of the x axis, top of the y axis.
     const xEnd = axes.x.a.x > axes.x.b.x ? axes.x.a : axes.x.b;
     const yEnd = axes.y.a.y < axes.y.b.y ? axes.y.a : axes.y.b;
-    // A name has letters; a number at the end is the last scale value.
-    const named = (t: Text) => sure(t) && /\p{L}/u.test(t.text);
-    const xName = nearestText(xEnd, diagonal * 0.15, named);
-    const yName = nearestText(yEnd, diagonal * 0.15, named);
+    // A name has letters; reject tick-column decimal garbles (e.g. "0.5" misread as "of")
+    // and tokens sitting inside the numeric tick row beside the axis shaft.
+    const xScaleMeta = scaleOf(axes.x, texts, diagonal * SCALE_REACH);
+    const yScaleMeta = scaleOf(axes.y, texts, diagonal * SCALE_REACH);
+    const inTickRow = (t: Text, meta: ReturnType<typeof scaleOf>, isY: boolean) => {
+      if (!meta) return false;
+      const c = centre(t.rect);
+      const sameRow = Math.abs(meta.across(c) - meta.row) <= meta.size * 1.3;
+      if (!sameRow) return false;
+      return isY ? c.y >= yEnd.y - meta.size * 0.5 : c.x <= xEnd.x + meta.size * 0.5;
+    };
+    const namedFor = (meta: ReturnType<typeof scaleOf>, isY: boolean) => (t: Text) => {
+      const trimmed = t.text.trim();
+      if (!sure(t) || !/\p{L}/u.test(trimmed)) return false;
+      if (DECIMAL_LOOKALIKE.test(trimmed)) return false;
+      if (inTickRow(t, meta, isY)) return false;
+      return true;
+    };
+    const xNameTok = vlmHints?.xName === null ? null : nearestText(xEnd, diagonal * 0.15, namedFor(xScaleMeta, false));
+    const yNameTok = vlmHints?.yName === null ? null : nearestText(yEnd, diagonal * 0.15, namedFor(yScaleMeta, true));
+    const xNameText = vlmHints?.xName === null ? "" : (vlmHints?.xName?.trim() || (xNameTok ? tidy(xNameTok.text) : ""));
+    const yNameText = vlmHints?.yName === null ? "" : (vlmHints?.yName?.trim() || (yNameTok ? tidy(yNameTok.text) : ""));
+    const xName = xNameTok;
+    const yName = yNameTok;
     for (const name of [xName, yName]) {
       if (!name) continue;
       attached.push(tidy(name.text));
@@ -708,17 +938,17 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
     }
     lines.push({
       id: "x",
-      label: `Sumbu mendatar${xName ? `, ${tidy(xName.text)}` : ""}${xScaleInfo.text}`,
+      label: `Sumbu mendatar${xNameText ? `, ${xNameText}` : ""}${xScaleInfo.text}`,
       role: "axis",
       points: [np(axes.x.a), np(axes.x.b)],
-      keywords: ["sumbu x", "mendatar", ...(xName ? [tidy(xName.text).toLowerCase()] : [])],
+      keywords: ["sumbu x", "mendatar", ...(xNameText ? [xNameText.toLowerCase()] : [])],
     });
     lines.push({
       id: "y",
-      label: `Sumbu tegak${yName ? `, ${tidy(yName.text)}` : ""}${yScaleInfo.text}`,
+      label: `Sumbu tegak${yNameText ? `, ${yNameText}` : ""}${yScaleInfo.text}`,
       role: "axis",
       points: [np(axes.y.a), np(axes.y.b)],
-      keywords: ["sumbu y", "tegak", ...(yName ? [tidy(yName.text).toLowerCase()] : [])],
+      keywords: ["sumbu y", "tegak", ...(yNameText ? [yNameText.toLowerCase()] : [])],
     });
 
     const xUnit = { a: axes.x.a, ux: (axes.x.b.x - axes.x.a.x) / (length(axes.x) || 1), uy: (axes.x.b.y - axes.x.a.y) / (length(axes.x) || 1) };
@@ -730,8 +960,8 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
       calibration = {
         ...(xCal ? { x: xCal } : {}),
         ...(yCal ? { y: yCal } : {}),
-        ...(xName ? { xName: tidy(xName.text) } : {}),
-        ...(yName ? { yName: tidy(yName.text) } : {}),
+        ...(xNameText ? { xName: xNameText } : {}),
+        ...(yNameText ? { yName: yNameText } : {}),
       };
     }
   }
@@ -989,7 +1219,22 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
   const straightCount = others.length + strokes.filter((s) => s.straight).length;
   const shapeNames = [...new Set(ink.shapes.map((r) => r.name))];
   const hasFormulaText = !axes && !ink.shapes.length && !curves.length && !straightCount && readable.some((t) => FORMULA_RE.test(t));
-  const kind: Board["kind"] = axes ? "graph" : ink.shapes.length >= 2 ? "flowchart" : hasFormulaText ? "formula" : "diagram";
+  // A geometry drawing (a 3D solid, labelled faces) has boxes too, but it is
+  // not a process: only a flowchart narrates ordered steps.
+  const geometryDrawing =
+    !axes &&
+    grammar.mode === "geometry" &&
+    ink.shapes.length >= 2 &&
+    ink.shapes.some((shape) => !shape.name.startsWith("persegi"));
+  const kind: Board["kind"] = axes
+    ? "graph"
+    : geometryDrawing
+      ? "diagram"
+      : ink.shapes.length >= 2
+        ? "flowchart"
+        : hasFormulaText
+          ? "formula"
+          : "diagram";
   const parts = [
     axes ? "dua sumbu" : "",
     curves.length ? `${count(curves.length)} kurva` : "",
@@ -1005,28 +1250,81 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
           : "Diagram dengan bentuk"
         : kind === "formula"
           ? "Rumus di papan"
-          : "Gambar di papan";
-  const found = lines.length + marks.length > 0;
+          : kind === "diagram" && ink.shapes.length >= 2
+            ? "Diagram dengan bentuk"
+            : "Gambar di papan";
+  const found = lines.length + marks.length > 0 || Boolean(vlmHints?.summaryId || vlmHints?.insightsId?.length);
 
-  const analysis: BoardAnalysis | undefined =
+  const baseAnalysis: BoardAnalysis | undefined =
     kind === "graph" && curveInsights.length
       ? analyzeGraph({ curves: curveInsights, calibration, plottedPoints, xScaleValues, yScaleValues, np })
       : found
         ? analyzeGeneralBoard({ kind, lines, marks, readableTexts: readable })
         : undefined;
 
+  const vlmCategoryMap: Record<NonNullable<VlmHints["kind"]>, BoardAnalysis["category"]> = {
+    graph: "graph",
+    "3d_solid": "geometry",
+    "2d_geometry": "geometry",
+    flowchart: "flowchart",
+    circuit: "diagram",
+    formula: "formula",
+    diagram: "diagram",
+  };
+  const finalTitle = vlmHints?.title?.trim() || title;
+  const finalKind: Board["kind"] =
+    vlmHints?.kind === "formula"
+      ? "formula"
+      : vlmHints?.kind === "flowchart"
+        ? "flowchart"
+        : vlmHints?.kind === "graph"
+          ? "graph"
+          : kind;
+
+  const vlmLines = [
+    ...(vlmHints?.summaryId ? [vlmHints.summaryId] : []),
+    ...(vlmHints?.insightsId ?? []),
+  ].filter((line, idx, arr) => line && arr.indexOf(line) === idx);
+  const vlmShape = vlmHints?.subject?.trim() || (vlmHints?.title && vlmHints.kind !== "graph" ? vlmHints.title.trim() : "");
+
+  const analysis: BoardAnalysis | undefined = baseAnalysis
+    ? {
+        ...baseAnalysis,
+        ...(vlmHints?.kind ? { category: vlmCategoryMap[vlmHints.kind] } : {}),
+        ...(vlmShape ? { shape: vlmShape } : {}),
+        ...(vlmLines.length
+          ? {
+              insights: [...vlmLines, ...baseAnalysis.insights.filter((line) => !vlmLines.includes(line))],
+              spoken: `${vlmLines.join(" ")} ${baseAnalysis.spoken}`.trim(),
+            }
+          : {}),
+      }
+    : vlmLines.length || vlmShape
+      ? {
+          category: vlmHints?.kind ? vlmCategoryMap[vlmHints.kind] : "diagram",
+          shape: vlmShape || finalTitle,
+          trend: "umum",
+          segments: [],
+          points: [],
+          insights: vlmLines.length ? vlmLines : [vlmShape || finalTitle],
+          spoken: vlmLines.join(" ") || vlmShape || finalTitle,
+        }
+      : undefined;
+
   const interpretationText =
-    analysis && calibration?.x && calibration?.y
-      ? analysis.spoken
-      : interpretations.join(" ");
+    vlmHints?.summaryId
+      ? vlmHints.summaryId
+      : analysis && calibration?.x && calibration?.y
+        ? analysis.spoken
+        : interpretations.join(" ");
 
   return {
     found,
     hint: found ? "" : "Tidak ada gambar yang terbaca. Dekatkan atau luruskan ponsel ke papan.",
-    kind,
-    title,
+    kind: finalKind,
+    title: finalTitle,
     summary: found
-      ? `${title}. ${parts.length ? `Ada ${parts.join(", ")}.` : ""} ${interpretationText} ${scales.join(" ")} ${readable.length ? `Tulisan terbaca: ${readable.slice(0, 8).join(", ")}.` : scales.length ? "" : "Tidak ada tulisan yang terbaca."}`.replace(/\s+/g, " ").trim()
+      ? `${finalTitle}. ${parts.length ? `Ada ${parts.join(", ")}.` : ""} ${interpretationText} ${scales.join(" ")} ${readable.length ? `Tulisan terbaca: ${readable.slice(0, 8).join(", ")}.` : scales.length ? "" : "Tidak ada tulisan yang terbaca."}`.replace(/\s+/g, " ").trim()
       : "",
     uncertain: unsure ? `Ada ${count(unsure)} tulisan yang tidak terbaca dengan yakin.` : "",
     lines,
@@ -1035,4 +1333,65 @@ export function buildBoard(ink: Ink, texts: Text[]): Board {
     ...(calibration ? { calibration } : {}),
     ...(analysis ? { analysis } : {}),
   };
+}
+
+
+export type VlmRefinementInput = VlmHints & {
+  xTicks?: string[];
+  yTicks?: string[];
+  ocrFixes?: Record<string, string>;
+};
+
+// Patches raw OCR texts with VLM-verified scale/label fixes and rebuilds the
+// Board cleanly in <5ms so the vector canvas itself upgrades live.
+export function applyVlmRefinement(ink: Ink, texts: Text[], refinement: VlmRefinementInput): Board {
+  const patched: Text[] = texts.map((t) => ({ ...t, rect: { ...t.rect } }));
+  const fixes = refinement.ocrFixes ?? {};
+  for (const t of patched) {
+    const raw = t.text.trim();
+    const fixed = fixes[raw] ?? fixes[raw.toLowerCase()];
+    if (fixed && fixed.trim()) {
+      t.text = fixed.trim();
+      t.confidence = Math.max(t.confidence, 0.85);
+    }
+  }
+
+  // Also align positional xTicks / yTicks onto detected axis tick slots when counts match.
+  const diagonal = Math.hypot(ink.width, ink.height);
+  const reach = diagonal * SCALE_REACH;
+  const xAxis = ink.horizontal[0];
+  const yAxis = ink.vertical[0];
+
+  if (yAxis && refinement.yTicks?.length) {
+    const yScale = scaleOf(yAxis, patched, reach);
+    if (yScale) {
+      // Collect all tokens in the Y tick column (including non-numeric garbles like "of"), sorted bottom-to-top.
+      const col = patched
+        .filter((t) => Math.abs(yScale.across(centre(t.rect)) - yScale.row) <= yScale.size * 1.4)
+        .sort((a, b) => centre(b.rect).y - centre(a.rect).y);
+      if (col.length === refinement.yTicks.length && refinement.yTicks.every((v) => NUMBER.test(v.trim()))) {
+        col.forEach((t, i) => {
+          t.text = refinement.yTicks![i]!.trim();
+          t.confidence = Math.max(t.confidence, 0.85);
+        });
+      }
+    }
+  }
+
+  if (xAxis && refinement.xTicks?.length) {
+    const xScale = scaleOf(xAxis, patched, reach);
+    if (xScale) {
+      const row = patched
+        .filter((t) => Math.abs(xScale.across(centre(t.rect)) - xScale.row) <= xScale.size * 1.4)
+        .sort((a, b) => centre(a.rect).x - centre(b.rect).x);
+      if (row.length === refinement.xTicks.length && refinement.xTicks.every((v) => NUMBER.test(v.trim()))) {
+        row.forEach((t, i) => {
+          t.text = refinement.xTicks![i]!.trim();
+          t.confidence = Math.max(t.confidence, 0.85);
+        });
+      }
+    }
+  }
+
+  return buildBoard(ink, patched, refinement);
 }

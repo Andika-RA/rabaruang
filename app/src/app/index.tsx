@@ -1,34 +1,46 @@
+import { useLinkingURL } from "expo-linking";
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { cancelAnimation, interpolateColor, useAnimatedProps, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path, Rect, Text as SvgText } from "react-native-svg";
 import { SAMPLE_GRAPH } from "../lib/board";
 import { checkOffline, downloadIndonesian, type Offline } from "../lib/captions";
+import { EMULATOR, ocrBlocked, useOcr } from "../lib/ocr";
+import { pickAndRead, photoSource } from "../lib/photo-input";
+import { photoFromParams } from "../lib/photo-link";
 import { readPhoto } from "../lib/read-board";
 import { findIndonesianVoice } from "../lib/sound";
-import { EMULATOR, useOcr } from "../lib/ocr";
 import { setReading } from "../lib/store";
 import { getPrefs, setPrefs } from "../lib/use-prefs";
+import { useVlm } from "../lib/vlm-provider";
 import { Button, Card, IconButton, Press } from "../ui/components";
 import { Icon, Logo } from "../ui/icons";
 import { appear, appearAt, EASE_OUT, easeInOut, enter, reflow, sink, useLessMotion } from "../ui/motion";
 import { font, t, type, themed } from "../ui/theme";
 
 let openedOnLaunch = false; // the remembered mode opens once per app start
+let openedPhoto: string | null = null; // a test photo is read once per app start
 
 export default function Home() {
   const insets = useSafeAreaInsets();
   const less = useLessMotion();
   const ocr = useOcr();
+  const vlm = useVlm();
   const [offline, setOffline] = useState<Offline | null>(null);
   const [voice, setVoice] = useState<boolean | null>(null);
+  const [setupNote, setSetupNote] = useState("");
   const [note, setNote] = useState("");
-  // null until the student taps it: open by itself while Raba cannot start yet,
-  // so the reason (the text model still downloading) is the first thing read.
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  // null until the student taps it: open by itself while OCR or VLM models are
+  // still downloading upfront, so setup progress is immediately visible.
   const [open, setOpen] = useState<boolean | null>(null);
-  const shown = open ?? !ocr.isReady;
+  // On an emulator the reader is off unless a test link asks for it (?ocr=1).
+  const url = useLinkingURL();
+  const blocked = ocrBlocked(url);
+  const shown = open ?? (!ocr.isReady || (!blocked && !vlm.isReady));
 
   const refresh = useCallback(() => {
     checkOffline().then(setOffline);
@@ -36,26 +48,81 @@ export default function Home() {
   }, []);
   useEffect(refresh, [refresh]);
 
-  // Development only: a test photo opened by link, so a test run never opens
-  // the tester's gallery (rabaruang://?photo=file:///…&width=899&height=1599).
-  const test = useLocalSearchParams<{ photo?: string; width?: string; height?: string }>();
+  // A test photo opened by link, so an automated run never opens the tester's
+  // gallery (rabaruang://?photo=file:///…&width=899&height=1599&ocr=1).
+  const { photo: photoParam, width: widthParam, height: heightParam } = useLocalSearchParams<{ photo?: string; width?: string; height?: string }>();
+  const photo = useMemo(() => photoFromParams({ photo: photoParam, width: widthParam, height: heightParam }), [photoParam, widthParam, heightParam]);
   const ready = ocr.isReady;
   useEffect(() => {
     const recognize = ocr.recognizeCharacters;
-    if (!__DEV__ || !ready || !test.photo || !recognize) return;
-    readPhoto({ uri: test.photo, width: Number(test.width), height: Number(test.height) }, recognize).then((reading) => {
-      setReading(reading);
-      router.push("/board");
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link, when the reader is ready
-  }, [ready, test.photo]);
+    if (!ready || !photo || !recognize || openedPhoto === photo.uri) return;
+    openedPhoto = photo.uri; // a remounted home (a theme change, say) must not read it twice
+    (async () => {
+      try {
+        const source = await photoSource(photo.uri, photo.width, photo.height);
+        const reading = await readPhoto(source, recognize);
+        setReading(reading);
+        router.push("/board");
+      } catch {
+        setNote("Foto dari tautan tidak bisa dibaca.");
+      }
+    })();
+  }, [ready, photo, ocr.recognizeCharacters]);
 
   const items = [
-    { ok: ocr.isReady, title: "Model baca tulisan", detail: EMULATOR ? "Tidak dimuat di emulator" : ocr.error ? `Gagal dimuat: ${String(ocr.error)}` : ocr.isReady ? "24 MB · Siap" : ocr.downloadProgress >= 100 ? "Memuat model…" : `Mengunduh ${Math.floor(ocr.downloadProgress)}% · sekali saja, butuh internet` },
-    { ok: offline?.state === "ready", title: "Takarir offline (Sorot)", detail: offline === null ? "Memeriksa…" : offline.state === "ready" ? "Siap" : offline.state === "missing" ? "Bahasa Indonesia offline belum terpasang." : offline.reason, action: offline?.state === "missing" ? "download" : undefined },
-    { ok: voice === true, title: "Suara bahasa Indonesia", detail: voice === null ? "Memeriksa…" : voice ? "Siap" : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia." },
+    {
+      ok: ocr.isReady,
+      title: "Model baca tulisan",
+      detail: blocked
+        ? "Tidak dimuat di emulator. Buka tautan uji dengan ?ocr=1 untuk memuatnya."
+        : ocr.error
+          ? `Gagal dimuat: ${String(ocr.error)}`
+          : ocr.isReady
+            ? "24 MB · Siap"
+            : ocr.downloadProgress >= 100
+              ? "Memuat model…"
+              : `Mengunduh ${Math.floor(ocr.downloadProgress)}% · sekali saja, butuh internet`,
+    },
+    {
+      ok: EMULATOR || vlm.isReady,
+      title: "Model visi STEM (LFM 2.5 VL)",
+      detail: EMULATOR
+        ? "Tidak dimuat di emulator"
+        : vlm.error
+          ? `Gagal dimuat: ${String(vlm.error)}`
+          : vlm.isReady
+            ? "Siap · verifikasi & analisis otomatis saat Raba"
+            : vlm.downloadProgress >= 100
+              ? "Menyiapkan model…"
+              : `Mengunduh ${Math.floor(vlm.downloadProgress)}% · sekali saja, butuh internet`,
+      action: vlm.error ? ("retry-vlm" as const) : undefined,
+    },
+    {
+      ok: offline?.state === "ready",
+      title: "Takarir offline (Sorot)",
+      detail:
+        offline === null
+          ? "Memeriksa…"
+          : offline.state === "ready"
+            ? "Siap"
+            : offline.state === "missing"
+              ? "Bahasa Indonesia offline belum terpasang."
+              : offline.reason,
+      action: offline?.state === "missing" ? ("download" as const) : undefined,
+    },
+    {
+      ok: voice === true,
+      title: "Suara bahasa Indonesia",
+      detail:
+        voice === null
+          ? "Memeriksa…"
+          : voice
+            ? "Siap"
+            : "Belum terpasang. Buka Pengaturan › Text-to-speech › Mesin Google › Instal data suara › Indonesia.",
+    },
   ] as const;
   const done = items.filter((i) => i.ok).length;
+
   // The pick is remembered and opened straight away next launch (settings can
   // switch that off). Raba starts with the tutorial the first time.
   const start = (mode: "raba" | "sorot") => {
@@ -64,19 +131,50 @@ export default function Home() {
     if (mode === "raba" && !getPrefs().tutorialSeen) router.push({ pathname: "/tutorial", params: { next: "raba" } });
     else router.push({ pathname: "/live", params: { mode } });
   };
+  // A gallery photo is read exactly like a camera frame. The ref behind busy is
+  // set before the first await, so a second tap cannot start a second read.
+  const choosePhoto = async () => {
+    if (busyRef.current) return;
+    const recognize = ocr.recognizeCharacters;
+    if (!ocr.isReady || !recognize) {
+      setNote("Model baca tulisan belum siap. Tunggu sebentar, lalu coba lagi.");
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    setNote("");
+    try {
+      const picked = await pickAndRead(recognize);
+      if (picked.kind === "cancelled") return;
+      if (picked.kind === "failed") {
+        setNote(picked.message);
+        return;
+      }
+      setReading(picked.reading);
+      router.push("/board");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
   // Only the first time the model is ready after launch: a home remounted later
   // (a theme change remounts every screen) must not open the camera.
   // Not over another screen: if the student already went elsewhere while the
   // model loaded, home stays put. Raba still opens with the tutorial once.
   const navigation = useNavigation();
   useEffect(() => {
+    if (photo) {
+      openedOnLaunch = true; // a test photo replaces the remembered camera
+      return;
+    }
     if (!ready || openedOnLaunch) return;
     openedOnLaunch = true;
     const mode = getPrefs().mode;
     if (!navigation.isFocused() || (mode !== "raba" && mode !== "sorot")) return;
     if (mode === "raba" && !getPrefs().tutorialSeen) router.push({ pathname: "/tutorial", params: { next: "raba" } });
     else router.push({ pathname: "/live", params: { mode } });
-  }, [ready, navigation]);
+  }, [ready, navigation, photo]);
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ backgroundColor: t.bg }} contentContainerStyle={[styles().page, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 24 }]}>
@@ -113,13 +211,17 @@ export default function Home() {
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={[type.label, { color: t.text1, fontSize: 15 }]}>{item.title}</Text>
                     <Text style={[type.small, { color: t.text3 }]}>{item.detail}</Text>
-                    {"action" in item && item.action ? <Button type="secondary" label="Unduh bahasa Indonesia" icon="download" onPress={async () => setNote(await downloadIndonesian())} style={{ marginTop: 8 }} /> : null}
+                    {"action" in item && item.action === "download" ? (
+                      <Button type="secondary" label="Unduh bahasa Indonesia" icon="download" onPress={async () => setSetupNote(await downloadIndonesian())} style={{ marginTop: 8 }} />
+                    ) : "action" in item && item.action === "retry-vlm" ? (
+                      <Button type="secondary" label="Coba unduh lagi" icon="download" onPress={vlm.retry} style={{ marginTop: 8 }} />
+                    ) : null}
                   </View>
                 </Animated.View>
               ))
             : null}
           {shown ? <Button type="ghost" label="Periksa lagi" onPress={refresh} /> : null}
-          {note ? <Text style={[type.small, { color: t.text2 }]}>{note}</Text> : null}
+          {setupNote ? <Text style={[type.small, { color: t.text2 }]}>{setupNote}</Text> : null}
         </Card>
         </Animated.View>
       ) : null}
@@ -134,7 +236,7 @@ export default function Home() {
           <Text style={[type.lead, { color: t.text2 }]}>Jelajahi grafik di papan dengan sentuhan, suara, dan getar.</Text>
         </View>
         <Preview />
-        <Button type="primary" label="Mulai Raba" trailing="arrow" disabled={!ocr.isReady} onPress={() => start("raba")} />
+        <Button type="primary" label="Mulai Raba" trailing="arrow" disabled={!ocr.isReady || busy} onPress={() => start("raba")} />
       </Card>
       </Animated.View>
 
@@ -142,10 +244,10 @@ export default function Home() {
       <Press
         accessibilityRole="button"
         accessibilityLabel="Sorot. Takarir dan penanda di papan."
-        accessibilityState={{ disabled: !ocr.isReady }}
-        disabled={!ocr.isReady}
+        accessibilityState={{ disabled: !ocr.isReady || busy }}
+        disabled={!ocr.isReady || busy}
         onPress={() => start("sorot")}
-        style={[styles().modeRow, !ocr.isReady && { opacity: 0.5 }]}
+        style={[styles().modeRow, (!ocr.isReady || busy) && { opacity: 0.5 }]}
       >
         <View style={styles().iconBox}>
           <Icon name="sorot" />
@@ -158,6 +260,33 @@ export default function Home() {
       </Press>
       </Animated.View>
 
+      <Animated.View entering={enter(5)} layout={reflow}>
+      <Press
+        accessibilityRole="button"
+        accessibilityLabel={busy ? "Membaca foto…" : "Pilih foto. Baca papan dari foto di galeri."}
+        accessibilityState={{ disabled: !ocr.isReady || busy, busy }}
+        disabled={!ocr.isReady || busy}
+        onPress={choosePhoto}
+        style={[styles().modeRow, (!ocr.isReady || busy) && { opacity: 0.5 }]}
+      >
+        <View style={styles().iconBox}>
+          <Icon name="image" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[type.label, { color: t.text1, fontSize: 17, fontWeight: "700" }]}>{busy ? "Membaca foto…" : "Pilih foto"}</Text>
+          <Text style={[type.small, { color: t.text3 }]}>
+            {busy ? "Tunggu sebentar, papan sedang dibaca." : ocr.isReady ? "Baca papan dari foto di galeri" : "Tunggu model baca tulisan siap."}
+          </Text>
+        </View>
+        {busy ? <ActivityIndicator size="small" color={t.pointText} /> : <Icon name="arrow" color={t.text4} />}
+      </Press>
+      {note ? (
+        <Text style={[type.small, { color: t.dangerText, paddingHorizontal: 4, paddingTop: 8 }]} accessibilityLiveRegion="polite">
+          {note}
+        </Text>
+      ) : null}
+      </Animated.View>
+
       {done === items.length ? (
         <Animated.View entering={appear} layout={reflow} style={styles().ready}>
           <Icon name="ready" size={18} color={t.pointText} />
@@ -165,10 +294,11 @@ export default function Home() {
         </Animated.View>
       ) : null}
 
-      <Animated.View entering={enter(5)} layout={reflow}>
+      <Animated.View entering={enter(6)} layout={reflow}>
       <Button
         type="ghost"
         label="Coba dengan contoh grafik"
+        disabled={busy}
         onPress={() => {
           setReading({ board: SAMPLE_GRAPH, photo: null, texts: [], timings: [] });
           router.push("/board");
@@ -239,14 +369,14 @@ function Preview() {
 
 const styles = themed(() =>
   StyleSheet.create({
-  page: { gap: 14, paddingHorizontal: 16 },
-  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, paddingBottom: 12 },
-  titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
-  bannerHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
-  setupRow: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
-  preview: { height: 150, borderRadius: 14, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
-  modeRow: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 76, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: t.line, backgroundColor: t.surface },
-  iconBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: t.fill, alignItems: "center", justifyContent: "center" },
-  ready: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
+    page: { gap: 14, paddingHorizontal: 16 },
+    header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, paddingBottom: 12 },
+    titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
+    bannerHead: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
+    setupRow: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
+    preview: { height: 150, borderRadius: 14, overflow: "hidden", backgroundColor: t.recess, borderWidth: 1, borderColor: t.line },
+    modeRow: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 76, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: t.line, backgroundColor: t.surface },
+    iconBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: t.fill, alignItems: "center", justifyContent: "center" },
+    ready: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
   }),
 );

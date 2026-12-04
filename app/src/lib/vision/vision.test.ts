@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { boardCoordinate, type Point } from "../board";
 import { findInk, type Gray } from "./ink";
-import { buildBoard, fixScales, looksLikeText, splitNumbers, SURE, trend, unreadMarks, withCloserLook, type Text } from "./scene";
+import { applyVlmRefinement, buildBoard, fixScales, looksLikeText, splitNumbers, SURE, trend, unreadMarks, withCloserLook, type Text } from "./scene";
 
 const W = 400;
 const H = 300;
@@ -769,5 +769,129 @@ describe("general STEM analysis", () => {
     expect(result.kind).toBe("formula");
     expect(result.analysis?.category).toBe("formula");
     expect(result.analysis?.spoken).toContain("F = m * a");
+  });
+});
+
+describe("live vision OCR cleanup & VLM refinement", () => {
+  test("withCloserLook replaces dirty first-pass OCR ('of', '0.17') with cleaner 3x zoomed numeric readings", () => {
+    const first: Text[] = [
+      { text: "of", confidence: 0.85, rect: { x: 40, y: 120, w: 36, h: 24 } },
+      { text: "0.17", confidence: 0.88, rect: { x: 40, y: 240, w: 40, h: 24 } },
+    ];
+    const closer: Text[] = [
+      { text: "0.5", confidence: 0.9, rect: { x: 42, y: 121, w: 34, h: 22 } },
+      { text: "0.1", confidence: 0.86, rect: { x: 41, y: 241, w: 32, h: 22 } },
+    ];
+    const merged = withCloserLook(first, closer).map((t) => t.text).sort();
+    expect(merged).toEqual(["0.1", "0.5"]);
+  });
+
+  test("decimal garble 'of' in the Y-axis tick column is never used as yName and is rescued by fixScales", () => {
+    const axes = [{ a: { x: 100, y: 450 }, b: { x: 520, y: 450 } }, { a: { x: 100, y: 460 }, b: { x: 100, y: 80 } }];
+    const paper: Gray = { data: new Uint8Array(600 * 600), width: 600, height: 600 };
+    const texts: Text[] = [
+      { text: "0.1", confidence: 0.9, rect: { x: 45, y: 340, w: 34, h: 22 } },
+      { text: "0.2", confidence: 0.9, rect: { x: 45, y: 240, w: 34, h: 22 } },
+      { text: "of", confidence: 0.85, rect: { x: 45, y: 140, w: 34, h: 22 } },
+    ];
+    const fixed = fixScales(axes, texts, paper);
+    expect(fixed.map((t) => t.text)).toEqual(["0.1", "0.2", "0.5"]);
+
+    const ink = {
+      width: 600,
+      height: 600,
+      horizontal: [axes[0]!],
+      vertical: [axes[1]!],
+      strokes: [{ points: [{ x: 120, y: 400 }, { x: 300, y: 150 }, { x: 480, y: 400 }], straight: false }],
+      shapes: [],
+    };
+    // Even if 'of' remained unfixed, buildBoard must never assign 'of' as calibration.yName.
+    const board = buildBoard(ink, texts);
+    expect(board.calibration?.yName).toBeUndefined();
+  });
+
+  test("applyVlmRefinement patches OCR misreads and rebuilds calibrated Y ticks live", () => {
+    const ink = {
+      width: 600,
+      height: 600,
+      horizontal: [{ a: { x: 100, y: 450 }, b: { x: 520, y: 450 } }],
+      vertical: [{ a: { x: 100, y: 460 }, b: { x: 100, y: 80 } }],
+      strokes: [{ points: [{ x: 120, y: 400 }, { x: 300, y: 150 }, { x: 480, y: 400 }], straight: false }],
+      shapes: [],
+    };
+    const dirty: Text[] = [
+      { text: "1", confidence: 0.95, rect: { x: 190, y: 465, w: 20, h: 24 } },
+      { text: "2", confidence: 0.95, rect: { x: 290, y: 465, w: 20, h: 24 } },
+      { text: "3", confidence: 0.95, rect: { x: 390, y: 465, w: 20, h: 24 } },
+      { text: "4", confidence: 0.95, rect: { x: 490, y: 465, w: 20, h: 24 } },
+      { text: "0.17", confidence: 0.85, rect: { x: 42, y: 340, w: 36, h: 24 } },
+      { text: "0.27", confidence: 0.85, rect: { x: 42, y: 240, w: 36, h: 24 } },
+      { text: "of", confidence: 0.8, rect: { x: 42, y: 140, w: 36, h: 24 } },
+    ];
+    const refined = applyVlmRefinement(ink, dirty, {
+      kind: "graph",
+      title: "Grafik Parabola",
+      xName: null,
+      yName: null,
+      ocrFixes: { of: "0.5", "0.17": "0.1", "0.27": "0.2" },
+      summaryId: "Kurva naik menuju puncak lalu turun kembali dengan skala Y dari 0,1 hingga 0,5.",
+    });
+    expect(refined.title).toBe("Grafik Parabola");
+    expect(refined.calibration?.yName).toBeUndefined();
+    const yLabels = refined.calibration?.y?.ticks?.map((tk) => tk.label) ?? [];
+    expect(yLabels).toContain("0,1");
+    expect(yLabels).toContain("0,2");
+    expect(yLabels).toContain("0,5");
+  });
+
+  test("applyVlmRefinement upgrades general STEM drawings (3D solids & circuits) with clear Indonesian interpretation", () => {
+    const cubeInk = {
+      width: 500,
+      height: 500,
+      horizontal: [],
+      vertical: [],
+      strokes: [
+        { points: [{ x: 120, y: 180 }, { x: 180, y: 120 }], straight: true },
+        { points: [{ x: 320, y: 180 }, { x: 380, y: 120 }], straight: true },
+      ],
+      shapes: [
+        { name: "persegi", x: 120, y: 180, w: 200, h: 200, outline: [{ x: 120, y: 180 }, { x: 320, y: 180 }, { x: 320, y: 380 }, { x: 120, y: 380 }] },
+      ],
+    };
+    const texts: Text[] = [{ text: "6 cm", confidence: 0.92, rect: { x: 200, y: 392, w: 48, h: 22 } }];
+    const refined = applyVlmRefinement(cubeInk, texts, {
+      kind: "3d_solid",
+      title: "Kubus 3D",
+      subject: "Bangun ruang kubus dengan panjang rusuk 6 cm",
+      summaryId: "Gambar menampilkan bangun ruang kubus tiga dimensi dengan sisi depan berbentuk persegi dan rusuk miring ke belakang.",
+      insightsId: [
+        "Panjang setiap rusuk kubus adalah 6 cm.",
+        "Volume kubus dapat dihitung dengan s^3 = 216 cm^3.",
+      ],
+    });
+    expect(refined.found).toBe(true);
+    expect(refined.title).toBe("Kubus 3D");
+    expect(refined.analysis?.category).toBe("geometry");
+    expect(refined.analysis?.shape).toBe("Bangun ruang kubus dengan panjang rusuk 6 cm");
+    expect(refined.analysis?.insights[0]).toContain("bangun ruang kubus");
+    expect(refined.analysis?.insights[1]).toContain("6 cm");
+    expect(refined.analysis?.spoken).toContain("216 cm^3");
+  });
+
+  test("hand-drawn axes with multiple tick marks on both axes are still detected as a graph", () => {
+    const tickedBoth = board((stroke) => {
+      drawGraph(stroke);
+      for (const x of [110, 175, 240, 305]) stroke([{ x, y: 254 }, { x, y: 268 }]);
+      for (const y of [70, 120, 170, 220]) stroke([{ x: 35, y }, { x: 49, y }]);
+    });
+    const ink = findInk(tickedBoth, []);
+    expect(ink.horizontal).toHaveLength(1);
+    expect(ink.vertical).toHaveLength(1);
+    expect(ink.strokes.filter((s) => !s.straight)).toHaveLength(1);
+  });
+
+  test("looksLikeText drops CJK OCR hallucinations such as '火' from handwritten X", () => {
+    expect(looksLikeText({ text: "火", confidence: 0.8, rect: { x: 100, y: 100, w: 18, h: 18 } }, W, H)).toBe(false);
+    expect(looksLikeText({ text: "X", confidence: 0.8, rect: { x: 100, y: 100, w: 18, h: 18 } }, W, H)).toBe(true);
   });
 });

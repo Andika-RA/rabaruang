@@ -3,7 +3,7 @@
 // explanations for graphs, 2D/3D geometry, flowcharts, diagrams, and formulas
 // with zero hallucination and 100% offline execution.
 
-import { boardCoordinate, formatCoordinate, type Board, type BoardAnalysis, type BoardAnalysisPoint, type BoardCalibration, type BoardLine, type BoardMark, type Point } from "../board";
+import { boardCoordinate, formatCoordinate, formatNumberId, type Board, type BoardAnalysis, type BoardAnalysisPoint, type BoardCalibration, type BoardLine, type BoardMark, type Point } from "../board";
 
 // Chaikin corner-cutting curve smoothing (preserves exact start & end points),
 // turning jittery skeleton polylines into clean native vector curves.
@@ -51,12 +51,70 @@ function linearR2(pts: Point[]): number {
   return (ssxy * ssxy) / (ssxx * ssyy);
 }
 
+// A parabola is claimed only when a quadratic actually fits: at least five
+// distinct x samples, R^2 >= 0.98, small residual, and real curvature. Two
+// words ("naik lalu turun") describe many shapes that are not parabolas.
+export function quadraticFit(points: Point[]): { r2: number; rms: number; curvature: number; ok: boolean } | null {
+  const unique = new Set(points.map((p) => Math.round(p.x)));
+  if (points.length < 5 || unique.size < 5) return null;
+  const n = points.length;
+  const meanX = points.reduce((s, p) => s + p.x, 0) / n;
+  let scale = 0;
+  for (const p of points) scale = Math.max(scale, Math.abs(p.x - meanX));
+  if (scale < 1e-6) return null;
+  let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, t0 = 0, t1 = 0, t2 = 0;
+  for (const p of points) {
+    const u = (p.x - meanX) / scale;
+    const u2 = u * u;
+    s0 += 1;
+    s1 += u;
+    s2 += u2;
+    s3 += u2 * u;
+    s4 += u2 * u2;
+    t0 += p.y;
+    t1 += u * p.y;
+    t2 += u2 * p.y;
+  }
+  // Solve the 3x3 normal equations by Cramer's rule.
+  const det = (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) =>
+    a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+  const base = det(s4, s3, s2, s3, s2, s1, s2, s1, s0);
+  if (Math.abs(base) < 1e-9) return null;
+  const A = det(t2, s3, s2, t1, s2, s1, t0, s1, s0) / base;
+  const B = det(s4, t2, s2, s3, t1, s1, s2, t0, s0) / base;
+  const C = det(s4, s3, t2, s3, s2, t1, s2, s1, t0) / base;
+  const meanY = t0 / n;
+  let ssRes = 0;
+  let ssTot = 0;
+  for (const p of points) {
+    const u = (p.x - meanX) / scale;
+    const predicted = A * u * u + B * u + C;
+    ssRes += (p.y - predicted) ** 2;
+    ssTot += (p.y - meanY) ** 2;
+  }
+  const r2 = ssTot > 1e-9 ? 1 - ssRes / ssTot : 0;
+  const rms = Math.sqrt(ssRes / n);
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const p of points) {
+    if (p.y < yMin) yMin = p.y;
+    if (p.y > yMax) yMax = p.y;
+  }
+  const ySpan = Math.max(1, yMax - yMin);
+  // |A| is in board-y units at the edge of the sampled span; a straight line
+  // has A near zero even when R^2 is high.
+  const curvature = Math.abs(A);
+  const ok = r2 >= 0.98 && rms <= Math.max(3, 0.03 * ySpan) && curvature >= ySpan * 0.1;
+  return { r2, rms, curvature, ok };
+}
+
 // Classifies curve shape, symmetry, and concavity in natural Indonesian.
 function classifyCurve(walk: Point[], trendText: string, peak?: Point, valley?: Point): { shape: string; symmetry?: string } {
   const parts = trendText.split(" lalu ");
   const first = walk[0]!;
   const last = walk[walk.length - 1]!;
   const spanX = Math.max(1, Math.abs(last.x - first.x));
+  const parabola = quadraticFit(walk)?.ok ?? false;
 
   if (trendText === "datar") return { shape: "Garis mendatar (konstan)" };
 
@@ -70,7 +128,7 @@ function classifyCurve(walk: Point[], trendText: string, peak?: Point, valley?: 
         : ratio > 1.28
           ? "condong ke kanan (kenaikan lebih landai daripada penurunan)"
           : "condong ke kiri (kenaikan lebih curam daripada penurunan)";
-    return { shape: "Kurva puncak tunggal (parabola)", symmetry };
+    return { shape: parabola ? "Kurva puncak tunggal (parabola)" : "Kurva puncak tunggal", symmetry };
   }
 
   if (parts.length === 2 && parts[0] === "turun" && parts[1] === "naik" && valley) {
@@ -83,7 +141,7 @@ function classifyCurve(walk: Point[], trendText: string, peak?: Point, valley?: 
         : ratio > 1.28
           ? "condong ke kanan"
           : "condong ke kiri";
-    return { shape: "Kurva lembah tunggal (parabola terbuka ke atas)", symmetry };
+    return { shape: parabola ? "Kurva lembah tunggal (parabola terbuka ke atas)" : "Kurva lembah tunggal", symmetry };
   }
 
   if (parts.length >= 3) {
@@ -273,6 +331,101 @@ export function analyzeGraph(params: {
   };
 }
 
+// A chart with one value per category: the data table comes first, then the
+// legs in order, then the extrema. No shape is guessed from the words alone.
+export type ChartPointInput = { label: string; value: number; x: number; y: number };
+
+export function analyzeChart(params: {
+  points: ChartPointInput[];
+  kind: "line" | "bars";
+  calibration?: BoardCalibration;
+  title?: string;
+}): BoardAnalysis {
+  const { points, kind, calibration, title } = params;
+  const ordered = [...points].sort((a, b) => a.x - b.x);
+  const values = ordered.map((p) => p.value);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  // A leg only counts when it moves enough to survive OCR noise: 2 units or
+  // 1% of the visible value span, whichever is larger.
+  const threshold = Math.max(2, 0.01 * Math.max(1, max - min));
+  const legs: ("naik" | "turun" | "datar")[] = [];
+  for (let i = 1; i < ordered.length; i++) {
+    const dy = ordered[i]!.value - ordered[i - 1]!.value;
+    legs.push(dy > threshold ? "naik" : dy < -threshold ? "turun" : "datar");
+  }
+  // The axis labels say how precise the reading can be: a tick column of 10,
+  // 20, 30 cannot support "15,3", so round the narration to the axis.
+  const axisDecimals = calibration?.y?.decimals;
+  const snap = (v: number) => (axisDecimals === undefined ? v : Number(v.toFixed(axisDecimals)));
+  const shown = values.map(snap);
+  const decimals = axisDecimals ?? (shown.some((v) => Math.abs(v - Math.round(v)) > 1e-6) ? 1 : 0);
+  const fmt = (v: number) => formatNumberId(snap(v), decimals);
+  const table = ordered.map((p) => `${p.label} ${fmt(p.value)}`).join(", ");
+  const legText = ordered.slice(1).map((p, i) => {
+    const leg = legs[i]!;
+    if (leg === "datar") return `Datar di ${fmt(p.value)}`;
+    return `${leg === "naik" ? "Naik" : "Turun"} ke ${fmt(p.value)}`;
+  });
+  const segments: string[] = [`Tabel data: ${table}.`, ...legText.map((text) => `${text}.`)];
+  const peakIndex = values.indexOf(max);
+  const valleyIndex = values.indexOf(min);
+  const peakNorm = { x: ordered[peakIndex]!.x, y: ordered[peakIndex]!.y };
+  const valleyNorm = { x: ordered[valleyIndex]!.x, y: ordered[valleyIndex]!.y };
+  const peak = { coordText: `nilai ${fmt(max)}`, point: peakNorm };
+  const valley = { coordText: `nilai ${fmt(min)}`, point: valleyNorm };
+  const pointsOut: BoardAnalysisPoint[] = ordered.map((p, i) => {
+    const coordinate = boardCoordinate(calibration, p.x, p.y);
+    const isPeak = i === peakIndex && max > min;
+    const isValley = i === valleyIndex && max > min;
+    const before = i > 0 ? legs[i - 1] : undefined;
+    const after = i < legs.length ? legs[i] : undefined;
+    const role: BoardAnalysisPoint["role"] = isPeak
+      ? "peak"
+      : isValley
+        ? "valley"
+        : before === "naik" && after === "turun"
+          ? "peak"
+          : before === "turun" && after === "naik"
+            ? "valley"
+            : before === "datar" || after === "datar"
+              ? "flat"
+              : (after ?? before) === "naik"
+                ? "rising"
+                : "falling";
+    const roleLabel = role === "peak" ? "Puncak" : role === "valley" ? "Lembah" : role === "flat" ? "Datar" : role === "rising" ? "Naik" : "Turun";
+    return {
+      id: `d${i + 1}`,
+      label: p.label,
+      spokenName: `${p.label} ${fmt(p.value)}`,
+      ...(coordinate ? { coordinate } : {}),
+      coordText: `nilai ${fmt(p.value)}`,
+      role,
+      roleLabel,
+    };
+  });
+  const extremes = max === min ? "" : `Nilai tertinggi ${fmt(max)} pada ${ordered[peakIndex]!.label}; terendah ${fmt(min)} pada ${ordered[valleyIndex]!.label}.`;
+  const shape = `${kind === "bars" ? "Grafik batang" : "Grafik garis"} dengan ${ordered.length} titik data`;
+  const spokenTable = `Tabel data: ${table}.`;
+  const spokenLegs = legText.length ? `Lalu ${legText.join(", ").toLowerCase()}.` : "";
+  return {
+    category: "graph",
+    shape,
+    trend: legs.length ? legs.join(", ") : "datar",
+    ...(title ? {} : {}),
+    xRange: ordered.length >= 2 ? `${ordered[0]!.label} sampai ${ordered[ordered.length - 1]!.label}` : undefined,
+    yRange: `${fmt(min)} sampai ${fmt(max)}`,
+    ...(max > min ? { peak, valley } : {}),
+    segments,
+    points: pointsOut,
+    insights: [
+      `Tabel data: ${table}.`,
+      ...(extremes ? [extremes] : []),
+      ...(legText.length ? [`Pola per bagian: ${legText.join(", ")}.`] : []),
+    ],
+    spoken: `${spokenTable} ${spokenLegs} ${extremes}`.replace(/\s+/g, " ").trim(),
+  };
+}
 // Matches dimensional / STEM measurement annotations like "6 cm", "r = 5", "t = 12 m", "90°", "x = 3".
 const MEASUREMENT_RE = /(?:\b[a-zA-Z]{1,3}\s*=\s*-?\d+(?:[.,]\d+)?(?:\s*(?:cm|mm|m|km|kg|g|s|ms|Hz|N|J|W|V|A|Ω|mol|K|°C|°))?\b|\b\d+(?:[.,]\d+)?\s*(?:cm|mm|m|km|kg|g|s|ms|Hz|N|J|W|V|A|Ω|mol|K|°C|°)\b)/gi;
 

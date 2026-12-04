@@ -5,14 +5,15 @@ import { AccessibilityInfo, PixelRatio, ScrollView, StyleSheet, Text, useWindowD
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RabaTouchView } from "../../modules/raba-touch";
-import { BOARD_WORDS, findPhrase, fitProject, fixCaption, formatCoordinate, isLine, matchSentence, project, rabaNodes, spokenOf, type BoardAnalysis, type BoardCalibration, type BoardElement, type FittedView, type Point } from "../lib/board";
+import { BOARD_WORDS, findPhrase, fitProject, fixCaption, formatCoordinate, isLine, matchSentence, project, rabaNodes, spokenOf, type Board, type BoardAnalysis, type BoardCalibration, type BoardElement, type FittedView, type Point } from "../lib/board";
 import { checkOffline, startCaptions, stopCaptions, type Offline } from "../lib/captions";
 import { captionLog, EMPTY_LOG, type CaptionLine } from "../lib/captions-log";
 import { getPrefs, usePrefs } from "../lib/use-prefs";
 import type { Reading } from "../lib/read-board";
 import { buzz, playTone, restTone, say, speak, stopTone } from "../lib/sound";
 import { getReading } from "../lib/store";
-import { explainBoardWithLocalVlm } from "../lib/vlm";
+import { enhanceBoardWithVision, getActiveVisionEnhancer } from "../lib/vlm";
+import { applyVlmRefinement } from "../lib/vision/scene";
 import { BoardPhoto } from "../ui/BoardPhoto";
 import { Button, Chip, Press, ReadoutCard, TopBar } from "../ui/components";
 import { Icon } from "../ui/icons";
@@ -59,6 +60,49 @@ export function BoardView(props: {
   const [finger, setFinger] = useState<Point | null>(null);
   const [focused, setFocused] = useState(false); // the readout follows TalkBack's focus
   const [area, setArea] = useState<{ width: number; height: number } | null>(null);
+  const enhancer = getActiveVisionEnhancer();
+  const [board, setBoard] = useState<Board>(reading.board);
+  const [vlmStatus, setVlmStatus] = useState<"idle" | "refining" | "refined" | "error">("idle");
+  const [vlmTrigger, setVlmTrigger] = useState(0);
+
+  // Render the offline CV + PP-OCRv6 board immediately. If an optional online
+  // VisionEnhancer (Phase 3 hybrid cloud vision) is registered, enrich in the
+  // background without blocking RabaCanvas.
+  useEffect(() => {
+    setBoard(reading.board);
+    setVlmStatus("idle");
+    if (mode !== "raba" || !reading.photo || !enhancer) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    setVlmStatus("refining");
+    const baseInk = reading.ink ?? { width: reading.photo.width, height: reading.photo.height, horizontal: [], vertical: [], strokes: [], shapes: [] };
+    enhanceBoardWithVision({
+      photoUri: reading.photo.uri,
+      board: reading.board,
+      texts: reading.texts,
+      signal: ctrl.signal,
+    })
+      .then((refinement) => {
+        if (ctrl.signal.aborted) return;
+        if (refinement) {
+          setBoard(applyVlmRefinement(baseInk, reading.texts, refinement));
+          setVlmStatus("refined");
+        } else {
+          setVlmStatus("idle");
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setVlmStatus("error");
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        if (ctrl.signal.aborted) setVlmStatus((prev) => (prev === "refining" ? "error" : prev));
+      });
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [reading, mode, enhancer, vlmTrigger]);
 
   // The board keeps the photo's shape (the sample is 4:3) and fits the space
   // the other parts leave, so every control stays on screen.
@@ -66,8 +110,8 @@ export function BoardView(props: {
   const size = area ? (area.width * aspect <= area.height ? { width: area.width, height: area.width * aspect } : { width: area.height / aspect, height: area.height }) : null;
   // Raba auto-fits the drawn graph to fill the vector canvas cleanly; Sorot
   // uses exact photo-aligned projection so the teal ring matches the photo.
-  const rabaView = useMemo<FittedView | null>(() => (size ? fitProject(reading.board, size.width, size.height) : null), [reading, size?.width, size?.height]); // eslint-disable-line react-hooks/exhaustive-deps
-  const photoView = useMemo(() => (size ? project(reading.board, size.width, size.height) : null), [reading, size?.width, size?.height]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rabaView = useMemo<FittedView | null>(() => (size ? fitProject(board, size.width, size.height) : null), [board, size?.width, size?.height]); // eslint-disable-line react-hooks/exhaustive-deps
+  const photoView = useMemo(() => (size ? project(board, size.width, size.height) : null), [board, size?.width, size?.height]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(
     () => () => {
@@ -93,7 +137,6 @@ export function BoardView(props: {
     else speak(text);
   }, [reading, screenReader, mode]);
 
-  const { board } = reading;
   // A highlight from the previous board does not carry over to an updated one.
   const shown = active && [...board.lines, ...board.marks].includes(active) ? active : null;
   const unsure = board.marks.filter((m) => m.uncertain).length;
@@ -125,7 +168,7 @@ export function BoardView(props: {
           mode === "raba" ? (
             <View style={[styles().canvas, size]}>
               {/* The drawing stays put while the finger moves; only the point is redrawn. */}
-              <RabaCanvas board={reading.board} view={rabaView} width={size.width} height={size.height} ring={shown} />
+              <RabaCanvas board={board} view={rabaView} width={size.width} height={size.height} ring={shown} />
               <FingerPoint finger={finger} width={size.width} height={size.height} />
               <RabaLayer
                 view={rabaView}
@@ -151,7 +194,7 @@ export function BoardView(props: {
             <BoardPhoto uri={reading.photo.uri} view={photoView} width={size.width} height={size.height} ring={shown} />
           ) : (
             <View style={[styles().canvas, size]} importantForAccessibility="no-hide-descendants">
-              <RabaCanvas board={reading.board} view={rabaView} width={size.width} height={size.height} ring={shown} />
+              <RabaCanvas board={board} view={rabaView} width={size.width} height={size.height} ring={shown} />
             </View>
           )
         ) : null}
@@ -171,10 +214,17 @@ export function BoardView(props: {
         <Animated.View key="readout" entering={appear} style={styles().bottom}>
           {board.analysis ? (
             <AnalysisPanel
-              reading={reading}
               analysis={board.analysis}
               activeId={shown?.id ?? null}
-              screenReader={!!screenReader}
+              vlmStatus={vlmStatus}
+              vlmReady={!!enhancer && !!reading.photo}
+              onRetryVlm={() => setVlmTrigger((n) => n + 1)}
+              onSpeakAnalysis={() => {
+                const text = board.analysis?.spoken || board.summary;
+                if (!text) return;
+                if (screenReader) AccessibilityInfo.announceForAccessibility(text);
+                else speak(text);
+              }}
               onSelectPoint={(id) => {
                 const target = board.marks.find((m) => m.id === id) ?? null;
                 setActive(target);
@@ -196,88 +246,39 @@ export function BoardView(props: {
   );
 }
 
+
 const ANALYSIS_KICKER: Record<NonNullable<BoardAnalysis["category"]>, string> = {
   graph: "INTERPRETASI GRAFIK",
-  geometry: "INTERPRETASI GEOMETRI",
+  geometry: "INTERPRETASI GEOMETRI & RUANG",
   flowchart: "INTERPRETASI ALUR",
   formula: "INTERPRETASI RUMUS",
-  diagram: "INTERPRETASI PAPAN",
+  diagram: "INTERPRETASI STEM",
 };
 
 // Compact, collapsible general-STEM interpretation panel showing detected
-// structure, interactive element chips, deterministic insights, and an optional
-// lazy-loaded on-device VLM (LFM 2.5 VL 450M) explanation button.
+// structure, interactive element chips, deterministic + live VLM-refined
+// insights, and a subtle automatic verification badge.
 function AnalysisPanel(props: {
-  reading: Reading;
   analysis: BoardAnalysis;
   activeId: string | null;
-  screenReader: boolean;
+  vlmStatus: "idle" | "refining" | "refined" | "error";
+  vlmReady: boolean;
+  onRetryVlm: () => void;
+  onSpeakAnalysis: () => void;
   onSelectPoint: (id: string) => void;
 }) {
-  const { reading, analysis, activeId, screenReader, onSelectPoint } = props;
+  const { analysis, activeId, vlmStatus, vlmReady, onRetryVlm, onSpeakAnalysis, onSelectPoint } = props;
   const [expanded, setExpanded] = useState(false);
-  const [aiState, setAiState] = useState<"idle" | "downloading" | "thinking" | "ready" | "error">("idle");
-  const [aiProgress, setAiProgress] = useState(0);
-  const [aiText, setAiText] = useState("");
-  const abortRef = useRef<AbortController | null>(null);
-
-  // Reset and abort any in-flight VLM request when switching boards or unmounting.
-  useEffect(() => {
-    setAiState("idle");
-    setAiText("");
-    setAiProgress(0);
-    return () => {
-      abortRef.current?.abort();
-      abortRef.current = null;
-    };
-  }, [reading]);
-
-  const runLocalAi = async () => {
-    if (!reading.photo) return;
-    if (aiState === "downloading" || aiState === "thinking") {
-      abortRef.current?.abort();
-      setAiState("idle");
-      return;
-    }
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    setExpanded(true);
-    setAiState("downloading");
-    setAiProgress(0);
-    setAiText("");
-    try {
-      const answer = await explainBoardWithLocalVlm({
-        photoUri: reading.photo.uri,
-        board: reading.board,
-        texts: reading.texts,
-        signal: ctrl.signal,
-        onProgress: (pct) => {
-          setAiProgress(pct);
-          if (pct >= 100) setAiState("thinking");
-        },
-        onToken: (partial) => {
-          setAiState("thinking");
-          setAiText(partial);
-        },
-      });
-      if (ctrl.signal.aborted) return;
-      setAiText(answer || "Model tidak menghasilkan penjelasan tambahan.");
-      setAiState("ready");
-    } catch (e) {
-      if (ctrl.signal.aborted) return;
-      setAiText(`AI lokal belum dapat dijalankan (${String(e)}). Interpretasi deterministik tetap aktif.`);
-      setAiState("error");
-    }
-  };
-
-  const speakAi = () => {
-    if (!aiText) return;
-    if (screenReader) AccessibilityInfo.announceForAccessibility(aiText);
-    else speak(aiText);
-  };
-
   const kicker = ANALYSIS_KICKER[analysis.category ?? "graph"];
   const s = styles();
+  const statusLabel =
+    vlmStatus === "refining"
+      ? "Menganalisis visi (AI)…"
+      : vlmStatus === "refined"
+        ? "Diperkaya AI"
+        : vlmStatus === "error"
+          ? "Mode deterministik aktif"
+          : "";
   return (
     <View style={s.analysisCard}>
       <Press
@@ -288,10 +289,22 @@ function AnalysisPanel(props: {
         style={s.analysisHead}
       >
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[type.kicker, { color: t.pointText }]}>{kicker}</Text>
+          <View style={s.kickerLine}>
+            <Text style={[type.kicker, { color: t.pointText }]}>{kicker}</Text>
+            {statusLabel ? (
+              <Text style={[type.small, { color: vlmStatus === "refined" ? t.pointText : t.text3, fontSize: 11 }]}>
+                {`· ${statusLabel}`}
+              </Text>
+            ) : null}
+          </View>
           <Text style={[type.label, { color: t.text1, fontSize: 15 }]} numberOfLines={2}>
             {analysis.shape}
           </Text>
+          {!expanded && vlmStatus === "refined" && analysis.insights[0] ? (
+            <Text style={[type.small, { color: t.text2, lineHeight: 18 }]} numberOfLines={2}>
+              {analysis.insights[0]}
+            </Text>
+          ) : null}
         </View>
         <Text style={[type.small, { color: t.primaryText, fontWeight: "700" }]}>{expanded ? "Tutup" : "Detail"}</Text>
       </Press>
@@ -329,37 +342,16 @@ function AnalysisPanel(props: {
               {`• ${line}`}
             </Text>
           ))}
-          {reading.photo ? (
-            <View style={s.aiBox}>
-              <View style={s.aiRow}>
-                <Press
-                  accessibilityRole="button"
-                  onPress={runLocalAi}
-                  style={s.aiBtn}
-                >
-                  <Text style={[type.small, { color: t.pointText, fontWeight: "700" }]}>
-                    {aiState === "downloading"
-                      ? `Mengunduh AI lokal… ${aiProgress}% (Batal)`
-                      : aiState === "thinking"
-                        ? "Menganalisis papan… (Hentikan)"
-                        : aiState === "ready"
-                          ? "Ulangi analisis AI lokal"
-                          : "Jelaskan lebih dalam (AI lokal · 450M)"}
-                  </Text>
-                </Press>
-                {aiState === "ready" && aiText ? (
-                  <Press accessibilityRole="button" onPress={speakAi} style={s.aiSpeakBtn}>
-                    <Text style={[type.small, { color: t.primaryText, fontWeight: "700" }]}>Bacakan</Text>
-                  </Press>
-                ) : null}
-              </View>
-              {aiText ? (
-                <Text style={[type.small, { color: aiState === "error" ? t.warnText : t.text1, lineHeight: 20 }]}>
-                  {aiText}
-                </Text>
-              ) : null}
-            </View>
-          ) : null}
+          <View style={s.aiRow}>
+            <Press accessibilityRole="button" onPress={onSpeakAnalysis} style={s.aiSpeakBtn}>
+              <Text style={[type.small, { color: t.primaryText, fontWeight: "700" }]}>Bacakan analisis</Text>
+            </Press>
+            {vlmReady && vlmStatus !== "refining" ? (
+              <Press accessibilityRole="button" onPress={onRetryVlm} style={s.aiBtn}>
+                <Text style={[type.small, { color: t.pointText, fontWeight: "700" }]}>Verifikasi ulang AI</Text>
+              </Press>
+            ) : null}
+          </View>
         </ScrollView>
       ) : null}
     </View>
@@ -637,6 +629,7 @@ const styles = themed(() =>
     pill: { minHeight: 40, paddingHorizontal: 16, borderRadius: 999, backgroundColor: t.primary, justifyContent: "center" },
     analysisCard: { borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.line, paddingHorizontal: 14, paddingVertical: 10, gap: 8 },
     analysisHead: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 36 },
+    kickerLine: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
     pointRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
     pointPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: t.fill, borderWidth: 1, borderColor: t.line, gap: 1 },
     pointPillAccent: { borderColor: t.point },

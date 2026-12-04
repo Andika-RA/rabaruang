@@ -126,6 +126,25 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
     return { x, y };
   };
 
+  // Tick value pills are placed before point labels, so both kinds of badge
+  // share one collision pass instead of drawing over each other.
+  const tickBadges = [
+    ...xTicks.map((tk, i) => ({
+      key: `xtl${i}`,
+      label: tk.label,
+      x: tk.screen.x,
+      y: tk.screen.y + 20,
+      w: Math.max(22, tk.label.length * 8 + 10),
+    })),
+    ...yTicks.map((tk, i) => ({
+      key: `ytl${i}`,
+      label: tk.label,
+      x: tk.screen.x - 28,
+      y: tk.screen.y,
+      w: Math.max(22, tk.label.length * 8 + 10),
+    })),
+  ].map((badge) => ({ ...badge, ...placeBadge(badge.x, badge.y, badge.w, 18) }));
+
   return (
     <Svg width={width} height={height}>
       {/* Background reference grid */}
@@ -237,6 +256,17 @@ export const RabaCanvas = memo(function RabaCanvas(props: { board: Board; view: 
             </G>
           );
         })}
+      </AnimatedG>
+
+      <AnimatedG animatedProps={labels}>
+        {tickBadges.map((badge) => (
+          <G key={badge.key}>
+            <Rect x={badge.x - badge.w / 2} y={badge.y - 9} width={badge.w} height={18} rx={5} fill={t.labelBg} stroke={t.labelRing} strokeWidth={1} />
+            <SvgText x={badge.x} y={badge.y + 4.5} fill={t.text2} fontSize={12} fontWeight="600" fontFamily={font.read} textAnchor="middle">
+              {badge.label}
+            </SvgText>
+          </G>
+        ))}
       </AnimatedG>
 
       {finger ? (
